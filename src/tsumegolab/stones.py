@@ -22,8 +22,12 @@ from PIL import Image, ImageFilter
 MASTER = 512  # texture resolution before downsampling
 WHITE_VARIANTS = 6
 CAP_HEIGHT = 0.42  # dome height relative to stone radius (~4.6 mm on an 11 mm radius)
+# One light for everything: stone shading, highlights, slate sheen and the cast shadow
+# (render.py reads SHADOW_DIR). It sits up-left of the board, about 45° above it.
 LIGHT = np.array([-0.45, -0.55, 0.70])
 LIGHT = LIGHT / np.linalg.norm(LIGHT)
+_SHADOW = -LIGHT[:2] / np.linalg.norm(LIGHT[:2])
+SHADOW_DIR = (float(_SHADOW[0]), float(_SHADOW[1]))  # unit vector on the board, down-right
 
 
 def _lens(size: int) -> dict[str, np.ndarray]:
@@ -106,24 +110,32 @@ def _white_master(variant: int) -> Image.Image:
     centre = -normal * distance
     s = np.sqrt((g["x"] - centre[0]) ** 2 + (g["y"] - centre[1]) ** 2 + (g["z"] - centre[2]) ** 2)
     s -= distance
+    # growth lines are not straight: the shell is ribbed, so each layer ripples along
+    # its length. Displace the layer coordinate by a slow wave running along the layers.
+    along = -g["x"] * math.sin(azimuth) + g["y"] * math.cos(azimuth)
+    wave_k = seed.uniform(0.55, 1.0)  # ~1-2 gentle waves across the stone
+    s += seed.uniform(0.012, 0.022) * np.sin(2 * math.pi * wave_k * along + seed.uniform(0, 6.3))
     span = seed.uniform(1.6, 2.4)  # how many stone radii the whole profile covers
     profile = _layer_profile(rng)
     grid = np.linspace(-span, span, profile.size)
     density = np.interp(s, grid, profile)
 
-    base = np.array([248, 247, 242], dtype=float)
-    stripe = np.array([214, 213, 207], dtype=float)
-    col = base + (stripe - base) * (0.75 * density)[..., None]
+    base = np.array([249, 249, 246], dtype=float)
+    stripe = np.array([206, 207, 205], dtype=float)  # cool grey lines, as in the photos
+    col = base + (stripe - base) * (0.8 * density)[..., None]
 
     lambert = _lambert(g)
-    col *= (0.80 + 0.20 * lambert)[..., None]
+    col *= (0.82 + 0.18 * lambert)[..., None]
     col *= (0.90 + 0.10 * g["nz"] ** 4)[..., None]  # the steep rim catches less light
+    # satin glow: shell is slightly translucent, light scatters and lifts the stripes
+    glow = np.clip(g["nz"], 0, 1) ** 2
+    col = col + (252 - col) * (0.18 * glow)[..., None]
 
-    # glossy polish: mirror reflections of two windows, placed in reflection space so
-    # they stretch and bend with the dome
+    # glossy polish: the mirror image of the one window light, placed in reflection
+    # space around LIGHT so it stretches and bends with the dome
     rx, ry = _reflected(g)
-    spec = 0.72 * _window(rx, ry, (-0.70, -0.62, -0.36, -0.22), 0.07)
-    spec += 0.45 * _window(rx, ry, (0.66, -0.06, 0.86, 0.30), 0.06)
+    lx, ly = LIGHT[0], LIGHT[1]
+    spec = 0.72 * _window(rx, ry, (lx - 0.16, ly - 0.19, lx + 0.16, ly + 0.19), 0.07)
     spec += 0.05 * (1 - g["nz"]) ** 2  # faint fresnel sheen at the rim
     col = col * (1 - spec[..., None]) + 255 * spec[..., None]
 
@@ -132,24 +144,33 @@ def _white_master(variant: int) -> Image.Image:
     return Image.fromarray(rgba, "RGBA").filter(ImageFilter.GaussianBlur(0.5))
 
 
+def _grain(shape: tuple[int, int], cells: int, seed: int) -> np.ndarray:
+    """Zero-mean noise whose features are ~1/``cells`` of the stone, so it survives
+    downsampling to board size."""
+    rng = np.random.default_rng(seed)
+    small = Image.fromarray((rng.random((cells, cells)) * 255).astype(np.uint8), "L")
+    big = np.asarray(small.resize(shape[::-1], Image.BICUBIC), dtype=float) / 255
+    return big - big.mean()
+
+
 @cache
 def _black_master() -> Image.Image:
+    """Matte, velvety slate: charcoal rather than black, soft light falloff, fine grain,
+    no specular highlight at all."""
     g = _lens(MASTER)
     lambert = _lambert(g)
     rx, ry = _reflected(g)
-    # matte slate: a broad soft sheen where the camera sees the light reflected
     d2 = (rx - LIGHT[0]) ** 2 + (ry - LIGHT[1]) ** 2
-    sheen = np.exp(-d2 / 0.18)
-    glint = np.exp(-d2 / 0.02)
-    base = np.array([24, 24, 27], dtype=float)
-    col = base * (0.75 + 0.35 * lambert)[..., None]
-    col += (38 * sheen + 12 * glint)[..., None]
-    col *= (0.82 + 0.18 * g["nz"] ** 3)[..., None]
-    rng = np.random.default_rng(7)
-    col += rng.normal(0, 1.6, size=g["x"].shape)[..., None]  # fine stone grain
+    sheen = np.exp(-d2 / 0.6)  # very broad diffuse lift, not a highlight
+    base = np.array([40, 41, 44], dtype=float)
+    col = base * (0.55 + 0.55 * lambert)[..., None]
+    col += (9 * sheen)[..., None]
+    col *= (0.78 + 0.22 * g["nz"] ** 3)[..., None]
+    grain = 7 * _grain(g["x"].shape, 140, 7) + 3 * _grain(g["x"].shape, 320, 8)
+    col += grain[..., None]
     alpha = _alpha(g["r2"], MASTER)
     rgba = np.dstack([np.clip(col, 0, 255), alpha * 255]).astype(np.uint8)
-    return Image.fromarray(rgba, "RGBA").filter(ImageFilter.GaussianBlur(0.5))
+    return Image.fromarray(rgba, "RGBA")
 
 
 @cache

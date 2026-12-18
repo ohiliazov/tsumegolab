@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from .analysis import Region
 from .position import Snapshot
-from .stones import stone_sprite, variant_for
+from .stones import SHADOW_DIR, stone_sprite, variant_for
 from .tree import Point
 
 Badge = Literal["correct", "wrong"] | None
@@ -327,8 +327,8 @@ class Renderer:
         if alpha < 1:
             shadow = _fade(shadow, alpha)
             sprite = _fade(sprite, alpha)
-        off = d * (0.05 + 0.25 * lift)
-        self._paste_center(img, shadow, cx + off * 0.6, cy + off)
+        off = d * (0.07 + 0.3 * lift)  # a lifted stone casts its shadow further away
+        self._paste_center(img, shadow, cx + off * SHADOW_DIR[0], cy + off * SHADOW_DIR[1])
         self._paste_center(img, sprite, cx, cy)
 
     def _clear_point(self, img: Image.Image, point: Point) -> None:
