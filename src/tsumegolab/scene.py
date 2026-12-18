@@ -29,6 +29,7 @@ BOWL_WOOD: RGB = (146, 80, 44)  # mulberry (kuwa)
 BOARD_BORDER = 0.62  # kaya beyond the outer lines, in cells
 BOWL_CELLS = 6.0  # a bowl is about 13 cm across, a cell about 2.2 cm
 CARPET_CELLS = 11.0  # carpet beyond each side of the board
+TAKE_EVERY = 3  # a stone visibly leaves the bowl every few moves of its colour
 FLOOR_MARGIN = 1.6  # floor shown beyond a real board edge, in cells
 
 
@@ -109,14 +110,114 @@ def _wood_rings(r: np.ndarray, ang: np.ndarray, seed: int, rings: float) -> np.n
 
 
 @cache
-def bowl_sprite(d: int, color: str, stone_d: int, seed: int) -> Image.Image:
-    """An open bowl seen from above, full of ``color`` stones."""
+def tilted_stone(color: str, d: int, variant: int, axis: int, squash: float) -> Image.Image:
+    """A stone lying at a slant, seen from above: foreshortened to an oval across ``axis``
+    (degrees). The highlight keeps facing the light; stones tipped towards the light come
+    out a little brighter than those tipped away from it."""
+    sprite = stone_sprite(color, d, variant)
+    if squash >= 0.99:
+        return sprite
+    turned = sprite.rotate(-axis, Image.BICUBIC)
+    flat = turned.resize((d, max(2, round(d * squash))), Image.LANCZOS)
+    canvas = Image.new("RGBA", (d, d), (0, 0, 0, 0))
+    canvas.alpha_composite(flat, (0, (d - flat.height) // 2))
+    out = canvas.rotate(axis, Image.BICUBIC)
+    # the face tips by acos(squash) across the axis; compare its normal with the light
+    tip = math.acos(squash)
+    a = math.radians(axis + 90)
+    n = (math.sin(tip) * math.cos(a), -math.sin(tip) * math.sin(a), math.cos(tip))
+    lam = (n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]) / LIGHT[2]
+    tone = min(1.12, max(0.55, lam))
+    rgb = out.convert("RGB").point(lambda v: min(255, round(v * tone)))
+    rgb.putalpha(out.getchannel("A"))
+    return rgb
+
+
+MOUTH = 0.77  # the bowl's opening, as a fraction of its radius
+
+
+@cache
+def _heap(d: int, color: str, stone_d: int, seed: int) -> tuple[tuple, ...]:
+    """Stones in a bowl, bottom to top: (variant, size, axis, squash, tone, x, y)."""
+    rng = random.Random(seed)
+    inner = MOUTH * d / 2
+    c = d / 2
+    count = int((inner / (stone_d / 2)) ** 2) + 4
+    out = []
+    # deeper layers first (a touch smaller and in shadow), then the top of the heap
+    for scale, tone, n in ((0.86, 0.58, 1.6), (0.93, 0.78, 1.2), (1.0, 1.0, 1.1)):
+        for _ in range(round(count * n)):
+            a = rng.random() * 2 * math.pi
+            rad = math.sqrt(rng.random()) * (inner - stone_d * 0.2)
+            size = round(stone_d * scale * rng.uniform(0.94, 1.0))
+            # stones in a bowl lie every which way: few are flat, some stand on edge
+            squash = round(max(0.4, math.cos(rng.uniform(0.15, 1.25))), 1)
+            axis = rng.randrange(0, 180, 15)
+            out.append(
+                (rng.randrange(6), size, axis, squash, tone,
+                 c + rad * math.cos(a), c + rad * math.sin(a))
+            )  # fmt: skip
+    return tuple(out)
+
+
+@cache
+def _bowl_masks(d: int) -> tuple[np.ndarray, Image.Image]:
+    s = np.linspace(-1, 1, d, dtype=np.float32)
+    ny, nx = np.meshgrid(s, s, indexing="ij")
+    r = np.hypot(nx, ny) + 1e-6
+    ux, uy = nx / r, ny / r
+    clip = np.asarray(_soft_disc(d, MOUTH * d / 2, 1))
+    # the lip shades the stones on the side the light comes from
+    l2 = -np.array(SHADOW_DIR)
+    toward = np.clip(ux * l2[0] + uy * l2[1], 0, 1)
+    dark = np.clip((r - 0.25) / 0.5, 0, 1) * toward * 0.6 + 0.12 * (r / MOUTH) ** 4
+    dark = np.where(r < MOUTH, dark, 0)
+    shade = Image.fromarray((dark.clip(0, 1) * 255).astype(np.uint8), "L").filter(
+        ImageFilter.GaussianBlur(d * 0.02)
+    )
+    return clip, shade
+
+
+def heap_size(d: int, color: str, stone_d: int, seed: int) -> int:
+    return len(_heap(d, color, stone_d, seed))
+
+
+@cache
+def bowl_sprite(d: int, color: str, stone_d: int, seed: int, taken: int = 0) -> Image.Image:
+    """An open bowl seen from above, full of ``color`` stones, after ``taken`` stones have
+    been lifted off the top of the heap."""
+    img = _bowl_body(d, seed).copy()
+    heap = _heap(d, color, stone_d, seed)
+    top = sum(1 for stone in heap if stone[4] == 1.0)
+    keep = len(heap) - min(taken, top - 4)
+    pile = Image.new("RGBA", (d, d), (0, 0, 0, 0))
+    # the heap goes deeper than we can see: no wood shows between the stones
+    deep = (92, 92, 90, 255) if color == "W" else (14, 14, 16, 255)
+    pile.paste(deep, (0, 0), _soft_disc(d, MOUTH * d / 2 - 2, 3))
+    for variant, size, axis, squash, tone, px, py in heap[:keep]:
+        sprite = tilted_stone(color, size, variant, axis, squash)
+        if tone < 1:
+            dim = sprite.convert("RGB").point(lambda v, t=tone: round(v * t))
+            dim.putalpha(sprite.getchannel("A"))
+            sprite = dim
+        pile.alpha_composite(sprite, (round(px - size / 2), round(py - size / 2)))
+    clip, shade = _bowl_masks(d)
+    pile.putalpha(Image.fromarray(np.minimum(np.asarray(pile.getchannel("A")), clip)))
+    shaded = Image.composite(Image.new("RGBA", (d, d), (12, 8, 6, 255)), pile, shade)
+    shaded.putalpha(pile.getchannel("A"))
+    img.alpha_composite(shaded)
+    return img
+
+
+@cache
+def _bowl_body(d: int, seed: int) -> Image.Image:
+    """The wooden bowl itself, empty."""
     s = np.linspace(-1, 1, d, dtype=np.float32)
     ny, nx = np.meshgrid(s, s, indexing="ij")
     r = np.hypot(nx, ny) + 1e-6
     ux, uy = nx / r, ny / r
     ang = np.arctan2(ny, nx)
-    LIP, MOUTH = 0.84, 0.77
+    LIP = 0.84
 
     # outer shoulder bulges and falls away; the lip is flat; the inner wall faces inwards
     tilt = np.where(r > LIP, (r - LIP) / (1 - LIP) * 1.35 + 0.15, 0.0)
@@ -134,42 +235,7 @@ def bowl_sprite(d: int, color: str, stone_d: int, seed: int) -> Image.Image:
     lip = (r >= MOUTH) & (r <= LIP)
     rgb[lip] = rgb[lip] * 1.12 + 8
     alpha = np.clip((1 - r) * d / 2, 0, 1)
-    img = Image.fromarray(np.dstack([rgb.clip(0, 255), alpha * 255]).astype(np.uint8), "RGBA")
-
-    # stones, heaped below the lip
-    rng = random.Random(seed)
-    inner = MOUTH * d / 2
-    pile = Image.new("RGBA", (d, d), (0, 0, 0, 0))
-    c = d / 2
-    count = int((inner / (stone_d / 2)) ** 2 * 1.1) + 4
-    # a deeper layer first (a touch smaller and darker), then the top of the heap
-    for scale, tone in ((0.9, 0.62), (1.0, 1.0)):
-        for _ in range(count):
-            a = rng.random() * 2 * math.pi
-            rad = math.sqrt(rng.random()) * (inner - stone_d * 0.2)
-            sd = round(stone_d * scale * rng.uniform(0.93, 1.0))
-            sprite = stone_sprite(color, sd, rng.randrange(6))
-            if tone < 1:
-                sprite = sprite.copy()
-                rgb = sprite.convert("RGB").point(lambda v, t=tone: round(v * t))
-                rgb.putalpha(sprite.getchannel("A"))
-                sprite = rgb
-            px, py = c + rad * math.cos(a), c + rad * math.sin(a)
-            pile.alpha_composite(sprite, (round(px - sd / 2), round(py - sd / 2)))
-    clip = _soft_disc(d, inner, 1)
-    pile.putalpha(Image.fromarray(np.minimum(np.asarray(pile.getchannel("A")), np.asarray(clip))))
-    # the lip shades the stones on the side the light comes from
-    l2 = -np.array(SHADOW_DIR)
-    toward = np.clip(ux * l2[0] + uy * l2[1], 0, 1)
-    dark = np.clip((r - 0.25) / 0.5, 0, 1) * toward * 0.6 + 0.12 * (r / MOUTH) ** 4
-    dark = np.where(r < MOUTH, dark, 0)
-    shade = Image.fromarray((dark.clip(0, 1) * 255).astype(np.uint8), "L").filter(
-        ImageFilter.GaussianBlur(d * 0.02)
-    )
-    pile_rgb = Image.composite(Image.new("RGBA", (d, d), (12, 8, 6, 255)), pile, shade)
-    pile_rgb.putalpha(pile.getchannel("A"))
-    img.alpha_composite(pile_rgb)
-    return img
+    return Image.fromarray(np.dstack([rgb.clip(0, 255), alpha * 255]).astype(np.uint8), "RGBA")
 
 
 @cache
@@ -197,6 +263,9 @@ def lid_sprite(d: int, seed: int) -> Image.Image:
     return Image.fromarray(np.dstack([rgb.clip(0, 255), alpha * 255]).astype(np.uint8), "RGBA")
 
 
+SHADOW_INK: RGB = (14, 18, 16)
+
+
 def cast_shadow(
     img: Image.Image,
     box: tuple[float, float, float, float],
@@ -206,7 +275,18 @@ def cast_shadow(
     strength: float,
 ) -> None:
     """Darkens the floor under an object in ``box``, offset away from the light by ``lift``."""
-    W, H = img.size
+    img.paste(SHADOW_INK, (0, 0), shadow_mask(img.size, box, shape, lift, blur, strength))
+
+
+def shadow_mask(
+    size: tuple[int, int],
+    box: tuple[float, float, float, float],
+    shape: str,
+    lift: float,
+    blur: float,
+    strength: float,
+) -> Image.Image:
+    W, H = size
     mask = Image.new("L", (W, H), 0)
     dx, dy = SHADOW_DIR[0] * lift, SHADOW_DIR[1] * lift
     x0, y0, x1, y1 = box
@@ -216,8 +296,7 @@ def cast_shadow(
         draw.ellipse(shifted, fill=round(255 * strength))
     else:
         draw.rectangle(shifted, fill=round(255 * strength))
-    mask = mask.filter(ImageFilter.GaussianBlur(blur))
-    img.paste((14, 18, 16), (0, 0), mask)
+    return mask.filter(ImageFilter.GaussianBlur(blur))
 
 
 def furniture(board_box: tuple[float, float, float, float], cell: float) -> list[tuple]:

@@ -58,3 +58,14 @@ def test_replay_post(game_sgf, tmp_path):
     assets = make_replay_post(load_sgf(game_sgf), opts, tmp_path)
     assert set(assets.files) == {"thumbnail", "replay", "caption"}
     assert "#shusaku" in assets.caption
+
+
+def test_bowls_change_only_now_and_then(sabaki_sgf):
+    from tsumegolab.analysis import full_region
+    from tsumegolab.scene import TAKE_EVERY
+
+    record = load_sgf(sabaki_sgf)
+    renderer = Renderer(record.size, full_region(record.size), FORMATS["square"])
+    full = renderer.base_for((0, 0)).tobytes()
+    assert renderer.base_for((TAKE_EVERY - 1, 0)).tobytes() == full
+    assert renderer.base_for((TAKE_EVERY, 0)).tobytes() != full

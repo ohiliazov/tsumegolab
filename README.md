@@ -37,7 +37,7 @@ uv run tsumegolab render shusaku.sgf --kind replay --speed 8 --format reel
 
 ## The room
 
-The board stands in a room modelled on the Yugen no Ma (幽玄の間), the Nihon Ki-in's title-match room: a thick kaya board block on a sea-green carpet, with tatami beyond. Black's bowl and upturned lid are at the board's bottom-right, White's at the top-left. The bowls, the board's shadow and the stones all share one light from the up-left. Cropped problems show the floor only beyond the board's real edges. The room code is in `scene.py`.
+The board stands in a room modelled on the Yugen no Ma (幽玄の間), the Nihon Ki-in's title-match room: a thick kaya board block on a sea-green carpet, with tatami beyond. Black's bowl and upturned lid are at the board's bottom-right, White's at the top-left. The stones in the bowls lie tilted every which way; the heap stays the same between moves, and every third move of a colour a stone visibly leaves the top of that bowl. The bowls, the board's shadow and the stones all share one light from the up-left. Cropped problems show the floor only beyond the board's real edges. The room code is in `scene.py`.
 
 ## Move animations
 

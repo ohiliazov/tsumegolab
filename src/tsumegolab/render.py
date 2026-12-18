@@ -325,15 +325,16 @@ class Renderer:
         return x0 - m, y0 - m, x1 + m, y1 + m
 
     def _draw_base(self) -> Image.Image:
-        """The room, the board block on it, and the grid (drawn at 2x for smooth lines)."""
+        """Builds the room in layers (floor, bowls, board) and returns the opening base."""
         W, H = self.fmt.width, self.fmt.height
         c = self.cell
         bx0, by0, bx1, by1 = box = self.board_box()
         reach = scene.CARPET_CELLS * c
         carpet = (round(bx0 - reach), round(by0 - reach), round(bx1 + reach), round(by1 + reach))
-        img = scene.floor(W, H, carpet, round(c, 2)).convert("RGBA")
+        floor = scene.floor(W, H, carpet, round(c, 2)).convert("RGBA")
 
-        # the bowls and lids stand on the floor, under the board's overhang if they touch it
+        # bowls and lids stand on the floor; the bowls' stones change, so they are a layer
+        self._bowls: list[tuple[str, float, float, int, int]] = []
         for kind, color, cx, cy, d in scene.furniture(box, c):
             r = d / 2
             obj = (cx - r, cy - r, cx + r, cy + r)
@@ -341,23 +342,27 @@ class Renderer:
                 continue
             seed = 7 if color == "B" else 11
             if kind == "bowl":
-                scene.cast_shadow(img, obj, "ellipse", d * 0.16, d * 0.07, 0.6)
-                sprite = scene.bowl_sprite(round(d), color, self.stone_d, seed)
+                scene.cast_shadow(floor, obj, "ellipse", d * 0.16, d * 0.07, 0.6)
+                self._bowls.append((color, cx, cy, round(d), seed))
             else:
-                scene.cast_shadow(img, obj, "ellipse", d * 0.035, d * 0.03, 0.55)
-                sprite = scene.lid_sprite(round(d), seed)
-            self._paste_center(img, sprite, cx, cy)
+                scene.cast_shadow(floor, obj, "ellipse", d * 0.035, d * 0.03, 0.55)
+                self._paste_center(floor, scene.lid_sprite(round(d), seed), cx, cy)
+        self._floor = floor
 
         # the kaya block: about 8 cells thick, so a long soft shadow, plus a contact shadow
-        scene.cast_shadow(img, box, "rect", c * 1.1, c * 0.9, 0.55)
-        scene.cast_shadow(img, box, "rect", c * 0.2, c * 0.18, 0.45)
+        img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        for lift, blur, strength in ((c * 1.1, c * 0.9, 0.55), (c * 0.2, c * 0.18, 0.45)):
+            mask = scene.shadow_mask((W, H), box, "rect", lift, blur, strength)
+            shadow = Image.new("RGBA", (W, H), (*scene.SHADOW_INK, 0))
+            shadow.putalpha(mask)
+            img.alpha_composite(shadow)
         ix0, iy0, ix1, iy1 = (round(v) for v in box)
-        top = self.wood.crop((ix0, iy0, ix1, iy1))
+        top = self.wood.crop((ix0, iy0, ix1, iy1)).convert("RGBA")
         img.paste(top, (ix0, iy0))
         bevel = ImageDraw.Draw(img)
         bw = max(1, round(c * 0.05))
-        bevel.line((ix0, iy1, ix0, iy0, ix1, iy0), fill=(255, 238, 200, 120), width=bw)
-        bevel.line((ix1, iy0, ix1, iy1, ix0, iy1), fill=(120, 84, 40, 160), width=bw)
+        bevel.line((ix0, iy1, ix0, iy0, ix1, iy0), fill=(255, 238, 200, 255), width=bw)
+        bevel.line((ix1, iy0, ix1, iy1, ix0, iy1), fill=(150, 108, 58, 255), width=bw)
 
         k = 2
         grid = Image.new("RGBA", (W * k, H * k), (0, 0, 0, 0))
@@ -381,7 +386,25 @@ class Renderer:
                 X, Y = self.px((x, y))
                 draw.ellipse((X * k - r, Y * k - r, X * k + r, Y * k + r), fill=self.theme.line)
         img.alpha_composite(grid.resize((W, H), Image.LANCZOS))
-        return img.convert("RGB")
+        self._board_layer = img
+        self._bases: dict[tuple[int, int], Image.Image] = {}
+        return self.base_for((0, 0))
+
+    def base_for(self, played: tuple[int, int]) -> Image.Image:
+        """The room with the bowls as they are after Black and White played ``played``
+        stones: every few moves a stone visibly leaves the top of that player's heap."""
+        key = (played[0] // scene.TAKE_EVERY, played[1] // scene.TAKE_EVERY)
+        if key not in self._bases:
+            if len(self._bases) > 64:
+                self._bases.clear()
+            img = self._floor.copy()
+            for color, cx, cy, d, seed in self._bowls:
+                taken = key[0] if color == "B" else key[1]
+                sprite = scene.bowl_sprite(d, color, self.stone_d, seed, taken)
+                self._paste_center(img, sprite, cx, cy)
+            img.alpha_composite(self._board_layer)
+            self._bases[key] = img.convert("RGB")
+        return self._bases[key]
 
     # ---- per-frame drawing
 
@@ -664,7 +687,7 @@ class Renderer:
         self, frame: Frame, prev: Snapshot | None = None, elapsed: float | None = None
     ) -> Image.Image:
         """Renders ``frame`` settled, or ``elapsed`` seconds into its change from ``prev``."""
-        img = self.base.convert("RGBA")
+        img = self.base_for(frame.snapshot.played).convert("RGBA")
         animating = prev is not None and elapsed is not None
         self._draw_board(img, frame.snapshot, prev if animating else None, elapsed)
         if animating and frame.snapshot.last_move is not None:

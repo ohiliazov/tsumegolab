@@ -24,6 +24,7 @@ class Snapshot:
     labels: dict[Point, str] = field(default_factory=dict)
     move_number: int = 0
     move_kind: MoveKind = "regular"  # of last_move
+    played: tuple[int, int] = (0, 0)  # stones Black and White have put on the board
 
 
 class Position:
@@ -36,6 +37,7 @@ class Position:
         self.marks: dict[Point, str] = {}
         self.labels: dict[Point, str] = {}
         self.move_kind: MoveKind = "regular"
+        self.played = {"B": 0, "W": 0}
 
     def _set(self, point: Point, loc: Location) -> None:
         self.board._set_coord(point, loc)
@@ -55,6 +57,7 @@ class Position:
             self.last_move = None
             return
         self.board.player = player
+        self.played[color] += 1
         try:
             self.board.move(point)
         except SGFBoardError:
@@ -106,4 +109,5 @@ class Position:
             labels=dict(self.labels),
             move_number=self.move_number,
             move_kind=self.move_kind,
+            played=(self.played["B"], self.played["W"]),
         )
