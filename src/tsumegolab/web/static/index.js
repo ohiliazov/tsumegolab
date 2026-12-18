@@ -79,4 +79,5 @@ async function loadProjects() {
   }
 }
 
+fetch("/api/me").then((r) => r.json()).then((me) => { $("signout").hidden = !(me.auth && me.user); });
 loadProjects();

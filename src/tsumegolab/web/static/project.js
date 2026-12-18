@@ -288,6 +288,7 @@ $("render").addEventListener("click", async () => {
     const data = await res.json();
     if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail));
     showResults(data.files, data.caption, data.seconds);
+    loadPublish();
     $("results").scrollIntoView({ behavior: "smooth" });
   } catch (err) {
     $("render-error").textContent = err.message;
@@ -302,5 +303,109 @@ $("copy-caption").addEventListener("click", async () => {
   toast("Caption copied");
 });
 
+// ---------------------------------------------------------------- publish to Instagram
+
+const ig = { status: null, publish: null, timer: null, connectError: "" };
+
+function igText(id, text) { $(id).textContent = text || ""; }
+
+function renderPublish() {
+  const s = ig.status, p = ig.publish;
+  if (!s || !p) return;
+  const running = p.status === "running";
+  $("ig-connect").hidden = !s.configured || s.connected;
+  $("ig-connect").href = `/auth/instagram?next=${encodeURIComponent(location.pathname)}`;
+  $("ig-publish").hidden = !s.connected;
+  $("ig-publish").disabled = running || !!p.plan_error;
+  if (!s.configured) igText("ig-account", "Not set up: see Publishing in the README");
+  else if (s.connected) {
+    const days = Math.round((s.account.expires_at * 1000 - Date.now()) / 86400000);
+    $("ig-account").innerHTML = "";
+    const who = document.createElement("span");
+    who.textContent = `@${s.account.username} · token valid ${days} more days · `;
+    const off = document.createElement("a");
+    off.href = "#";
+    off.textContent = "Disconnect";
+    off.addEventListener("click", async (e) => {
+      e.preventDefault();
+      if (!confirm(`Disconnect @${s.account.username}?`)) return;
+      await fetch("/api/instagram/disconnect", { method: "POST" });
+      loadPublish();
+    });
+    $("ig-account").append(who, off);
+  } else igText("ig-account", "Not connected");
+  igText("ig-plan", p.plan_error || p.plan);
+  $("ig-plan").classList.toggle("error", !!p.plan_error);
+  igText("ig-quota", s.quota && s.quota.total ? `${s.quota.usage} of ${s.quota.total} posts used in the last 24 h` : "");
+  const status = $("ig-status");
+  status.innerHTML = "";
+  if (running) {
+    status.innerHTML = '<span class="spinner"></span>';
+    status.append(`Publishing: ${p.stage}… Videos can take a few minutes.`);
+  } else if (p.status === "published") {
+    status.append(`Published ${new Date(p.finished).toLocaleString()} `);
+    if (p.permalink) {
+      const a = document.createElement("a");
+      a.href = p.permalink;
+      a.target = "_blank";
+      a.rel = "noopener";
+      a.textContent = "View on Instagram ↗";
+      status.append(a);
+    }
+  } else if (p.previous?.permalink) {
+    const a = document.createElement("a");
+    a.href = p.previous.permalink;
+    a.target = "_blank";
+    a.textContent = "last post ↗";
+    status.append("Published before: ", a);
+  }
+  igText("ig-error", p.status === "error" ? p.error : s.error || ig.connectError);
+}
+
+async function loadPublish() {
+  clearTimeout(ig.timer);
+  if (!$("publish")) return;
+  const [s, p] = await Promise.all([
+    fetch("/api/instagram").then((r) => r.json()),
+    fetch(`/api/projects/${projectId}/publish`).then((r) => r.json()),
+  ]);
+  ig.status = s;
+  ig.publish = p;
+  renderPublish();
+  if (p.status === "running") ig.timer = setTimeout(pollPublish, 3000);
+}
+
+async function pollPublish() {
+  const p = await fetch(`/api/projects/${projectId}/publish`).then((r) => r.json());
+  ig.publish = p;
+  renderPublish();
+  if (p.status === "running") ig.timer = setTimeout(pollPublish, 3000);
+  else if (p.status === "published") { toast("Published to Instagram"); loadPublish(); }
+}
+
+$("ig-publish").addEventListener("click", async () => {
+  const p = ig.publish;
+  const again = p.status === "published" || p.previous?.permalink ? "\n\nThis project was published before; this makes a second post." : "";
+  if (!confirm(`Post to @${ig.status.account.username} now?\n\n${p.plan}${again}`)) return;
+  $("ig-error").textContent = "";
+  const res = await fetch(`/api/projects/${projectId}/publish`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ caption: $("caption").value }),
+  });
+  const data = await res.json();
+  if (!res.ok) { $("ig-error").textContent = data.detail; return; }
+  ig.publish = data;
+  renderPublish();
+  ig.timer = setTimeout(pollPublish, 3000);
+});
+
+const params = new URLSearchParams(location.search);
+if (params.get("instagram_error")) {
+  ig.connectError = `Could not connect Instagram: ${params.get("instagram_error")}`;
+  history.replaceState(null, "", location.pathname + location.hash);
+}
+fetch("/api/me").then((r) => r.json()).then((me) => { $("signout").hidden = !(me.auth && me.user); });
+
 if (location.hash === "#edit") showTab("edit");
-load();
+load().then(loadPublish);

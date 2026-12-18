@@ -12,6 +12,7 @@
   <input class="name" id="name" aria-label="Project name">
   <div class="spacer"></div>
   <a class="btn secondary" id="download-sgf" download>Download SGF</a>
+  <a class="signout" id="signout" href="/logout" hidden>Sign out</a>
 </header>
 <main>
   <div class="workspace">
@@ -112,6 +113,20 @@
         <b>Caption</b><button class="secondary" id="copy-caption">Copy</button>
       </div>
       <textarea id="caption" style="font-family:inherit;font-size:15px"></textarea>
+    </div>
+    <div class="card publish" id="publish" style="margin-top:16px">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px">
+        <b>Publish to Instagram</b>
+        <span class="hint" id="ig-account"></span>
+      </div>
+      <div class="hint" id="ig-plan"></div>
+      <div class="row" style="margin-top:12px">
+        <a class="btn secondary" id="ig-connect" hidden>Connect Instagram</a>
+        <button class="primary" id="ig-publish" hidden>Publish</button>
+        <span class="hint" id="ig-quota"></span>
+      </div>
+      <div class="ig-status" id="ig-status"></div>
+      <div class="error" id="ig-error"></div>
     </div>
   </section>
 </main>
