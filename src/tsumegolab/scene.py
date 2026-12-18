@@ -138,25 +138,40 @@ MOUTH = 0.77  # the bowl's opening, as a fraction of its radius
 
 @cache
 def _heap(d: int, color: str, stone_d: int, seed: int) -> tuple[tuple, ...]:
-    """Stones in a bowl, bottom to top: (variant, size, axis, squash, tone, x, y)."""
+    """Stones in a bowl, bottom to top: (variant, size, axis, squash, tone, x, y).
+
+    The lower layers are laid on jittered hexagonal grids that reach under the lip, so the
+    heap covers the bowl edge to edge; the top layer is scattered loosely over them."""
     rng = random.Random(seed)
     inner = MOUTH * d / 2
     c = d / 2
-    count = int((inner / (stone_d / 2)) ** 2) + 4
     out = []
-    # deeper layers first (a touch smaller and in shadow), then the top of the heap
-    for scale, tone, n in ((0.86, 0.9, 1.6), (0.93, 0.95, 1.2), (1.0, 1.0, 1.1)):
-        for _ in range(round(count * n)):
-            a = rng.random() * 2 * math.pi
-            rad = math.sqrt(rng.random()) * (inner - stone_d * 0.2)
-            size = round(stone_d * scale * rng.uniform(0.94, 1.0))
-            # stones in a bowl lie every which way: few are flat, some stand on edge
-            squash = round(max(0.4, math.cos(rng.uniform(0.15, 1.25))), 1)
-            axis = rng.randrange(0, 180, 15)
-            out.append(
-                (rng.randrange(6), size, axis, squash, tone,
-                 c + rad * math.cos(a), c + rad * math.sin(a))
-            )  # fmt: skip
+
+    def stone(x: float, y: float, scale: float, tone: float) -> None:
+        size = round(stone_d * scale * rng.uniform(0.94, 1.0))
+        # stones in a bowl lie every which way: few are flat, some stand on edge
+        squash = round(max(0.4, math.cos(rng.uniform(0.15, 1.25))), 1)
+        axis = rng.randrange(0, 180, 15)
+        out.append((rng.randrange(6), size, axis, squash, tone, x, y))
+
+    for scale, tone, step in ((0.9, 0.9, 0.55), (0.95, 0.95, 0.62)):
+        pitch = stone_d * step
+        cells = []
+        rows = int(inner / (pitch * 0.866)) + 2
+        for j in range(-rows, rows + 1):
+            for i in range(-rows - 1, rows + 2):
+                x = (i + 0.5 * (j % 2)) * pitch + rng.uniform(-0.3, 0.3) * pitch
+                y = j * pitch * 0.866 + rng.uniform(-0.3, 0.3) * pitch
+                if math.hypot(x, y) < inner + stone_d * 0.3:
+                    cells.append((c + x, c + y))
+        rng.shuffle(cells)
+        for x, y in cells:
+            stone(x, y, scale, tone)
+    count = int((inner / (stone_d / 2)) ** 2 * 0.9) + 4
+    for _ in range(count):
+        a = rng.random() * 2 * math.pi
+        rad = math.sqrt(rng.random()) * (inner - stone_d * 0.1)
+        stone(c + rad * math.cos(a), c + rad * math.sin(a), 1.0, 1.0)
     return tuple(out)
 
 
@@ -192,8 +207,8 @@ def bowl_sprite(d: int, color: str, stone_d: int, seed: int, taken: int = 0) -> 
     top = sum(1 for stone in heap if stone[4] == 1.0)
     keep = len(heap) - min(taken, top - 4)
     pile = Image.new("RGBA", (d, d), (0, 0, 0, 0))
-    # the heap goes deeper than we can see: no wood shows between the stones
-    deep = (176, 176, 172, 255) if color == "W" else (26, 26, 28, 255)
+    # the heap goes deeper than we can see: any chink between stones is a dark gap
+    deep = (120, 120, 116, 255) if color == "W" else (18, 18, 20, 255)
     pile.paste(deep, (0, 0), _soft_disc(d, MOUTH * d / 2 - 2, 3))
     for variant, size, axis, squash, tone, px, py in heap[:keep]:
         sprite = tilted_stone(color, size, variant, axis, squash)
