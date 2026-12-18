@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>tsumegolab</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">tsumego<span>lab</span></a>
+  <input class="name" id="name" aria-label="Project name">
+  <div class="spacer"></div>
+  <a class="btn secondary" id="download-sgf" download>Download SGF</a>
+</header>
+<main>
+  <div class="workspace">
+    <section>
+      <div class="tabs">
+        <button data-tab="preview" class="active">Preview</button>
+        <button data-tab="edit">Edit in maxigos</button>
+        <button data-tab="sgf">Raw SGF</button>
+      </div>
+      <div data-panel="preview" class="stage"><img id="preview" alt="Preview"></div>
+      <div data-panel="edit" hidden>
+        <iframe class="editor" id="editor" title="maxigos editor"></iframe>
+        <div class="hint">Edit, then press <b>Save to tsumegolab</b> above the board. To fix the visible area, use maxigos's View → crop; it is saved as <code>VW</code> and used for the renders.</div>
+      </div>
+      <div data-panel="sgf" hidden>
+        <textarea id="sgf" style="min-height:60vh"></textarea>
+        <div class="row" style="margin-top:10px">
+          <button id="save-sgf">Save SGF</button>
+          <span class="error" id="sgf-error"></span>
+        </div>
+      </div>
+    </section>
+
+    <aside class="card">
+      <div class="field">
+        <span class="label">Content</span>
+        <div class="seg" id="kind">
+          <button data-v="tsumego">Tsumego</button>
+          <button data-v="replay">Game replay</button>
+        </div>
+        <div class="hint" id="kind-hint"></div>
+      </div>
+      <div class="field">
+        <span class="label">Format</span>
+        <div class="seg" id="fmt">
+          <button data-v="square">Square 1:1</button>
+          <button data-v="portrait">Portrait 4:5</button>
+          <button data-v="reel">Reel 9:16</button>
+        </div>
+      </div>
+      <div class="field">
+        <span class="label">Crop</span>
+        <div class="seg" id="crop">
+          <button data-v="auto">Auto</button>
+          <button data-v="full">Whole board</button>
+        </div>
+        <div class="hint">Auto uses the maxigos crop (VW) if there is one, otherwise the area around the stones.</div>
+      </div>
+
+      <div data-only="tsumego">
+        <div class="field">
+          <label for="title">Subtitle under "Black to play"</label>
+          <input type="text" id="title" placeholder="e.g. Problem 46 · Elementary">
+        </div>
+        <div class="field">
+          <label class="check"><input type="checkbox" id="numbers" checked> Number the moves</label>
+          <label class="check"><input type="checkbox" id="comments-t" checked> Show SGF comments as captions</label>
+          <label class="check"><input type="checkbox" id="include-wrong" checked> Make a wrong-answers video</label>
+        </div>
+        <div class="field">
+          <span class="label">Seconds per move</span>
+          <div class="row"><input type="range" id="move-seconds" min="0.4" max="3" step="0.1" value="1.1"><output id="move-seconds-out"></output></div>
+        </div>
+        <div class="field">
+          <span class="label">Lines</span>
+          <div class="lines" id="lines"></div>
+          <div class="hint">Verdicts are read from the SGF (RIGHT / Correct / Wrong comments, TE/BM, GB/GW). If there are none, the first variation counts as the solution.</div>
+        </div>
+      </div>
+
+      <div data-only="replay">
+        <div class="field">
+          <span class="label">Moves per second</span>
+          <div class="row"><input type="range" id="mps" min="1" max="20" step="0.5" value="6"><output id="mps-out"></output></div>
+          <div class="hint" id="replay-length"></div>
+        </div>
+        <div class="field">
+          <label class="check"><input type="checkbox" id="comments-r"> Pause on commented moves and show the comment</label>
+        </div>
+      </div>
+
+      <button class="primary" id="render" style="width:100%;justify-content:center;padding:13px">Generate post</button>
+      <div class="error" id="render-error"></div>
+    </aside>
+  </div>
+
+  <section class="results" id="results" hidden>
+    <h2>Post assets <small class="hint" id="render-time"></small></h2>
+    <div class="assets" id="assets"></div>
+    <div class="card" style="margin-top:16px">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px">
+        <b>Caption</b><button class="secondary" id="copy-caption">Copy</button>
+      </div>
+      <textarea id="caption" style="font-family:inherit;font-size:15px"></textarea>
+    </div>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+<script src="/static/project.js"></script>
+</body>
+</html>

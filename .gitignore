@@ -266,3 +266,7 @@ pyrightconfig.json
 
 # KataGo models
 *.bin.gz
+
+# tsumegolab
+data/
+.venv/

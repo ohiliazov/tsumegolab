@@ -1,13 +1,79 @@
-## Analysis logic
+# tsumegolab
 
-### Blacks turn
-Analyse all possible moves, where the best response is not a pass.
-Moves, which lose less than half of initial score difference, are correct.
-Other moves are wrong.
-Analyse wrong variation until white can pass on every move.
-Moves with pass response are not included in a tree.
+Tools behind [@tsumegolab](https://www.instagram.com/tsumegolab/): turn an SGF into Instagram-ready Go content without screenshotting every move.
 
-# Whites turn
-if black made a mistake before, find one best move
-if black is correct analyze all possible moves,
-a response to which is not a pass
+![Thumbnail, solution and wrong-answer frames](docs/preview.jpg)
+
+From one SGF you get:
+
+- **Tsumego posts**: a cover thumbnail ("Black to play"), a **solution video** and a **wrong-answers video**. Moves are numbered and animated, SGF comments become captions, and each line ends on a ✓ / ✗ card.
+- **Game replays**: a fast full-board replay (e.g. a Shusaku game at 6 moves/s) with player names, a move counter and the result. Commented moves can pause and show the comment.
+- **A caption** with hashtags, ready to paste.
+
+Formats: square 1:1, portrait 4:5 (feed) and reel 9:16 (keeps clear of Instagram's own UI). Videos are H.264/yuv420p MP4s at 30 fps, which Instagram accepts as is.
+
+## Quick start
+
+Requires [uv](https://docs.astral.sh/uv/). ffmpeg is used from `PATH` if present, otherwise the bundled `imageio-ffmpeg` binary.
+
+```bash
+uv sync
+uv run tsumegolab serve        # http://127.0.0.1:8000
+```
+
+In the web UI you can:
+
+1. **Upload** `.sgf` files (several at once), **paste** SGF text, or start a **new problem** on an empty board.
+2. **Edit** in the embedded [maxiGos](https://jeudego.org/maxiGos/) editor (place stones, add variations and comments, crop the board) and press *Save to tsumegolab*.
+3. Pick the content type, format and crop, and mark each variation as *Solution*, *Wrong answer* or *Skip*.
+4. **Generate post**, then download the thumbnail and videos and copy the caption.
+
+Batch rendering from the command line:
+
+```bash
+uv run tsumegolab render problems/*.sgf --out out/            # auto-detects tsumego vs replay
+uv run tsumegolab render shusaku.sgf --kind replay --speed 8 --format reel
+```
+
+## How the SGF is read
+
+- **Problem position**: the root node plus any setup-only nodes after it. The side to play comes from `PL`, else from the first move.
+- **Correct or wrong**: each line is judged by its last signal. That is a comment or name containing *Correct*, *RIGHT*, *OK*, *Wrong*, *Incorrect* or *Fail*, a `TE`/`BM` move annotation, or `GB`/`GW`. If only correct lines are marked, unmarked lines count as wrong (the goproblems convention), and the reverse. If nothing is marked, the first variation is the solution. You can override any of this in the UI.
+- **Crop**: a `VW` property, which is what maxiGos saves when you crop, is used if present. Otherwise the crop is the area around every stone in the tree plus a margin. Sides within 3 lines of the edge snap to it, so corners and sides read as corners and sides.
+- **Tsumego vs replay**: 3+ setup stones and fewer than 60 main-line moves means a problem; anything else is a game.
+
+## Project layout
+
+```
+src/tsumegolab/
+  sgf/        SGF parser, data model and rules engine, vendored from ohiliazov/sgflib (MIT)
+  tree.py     parse result -> navigable node tree, coordinates
+  position.py board state while walking the tree (captures, move numbers, markup)
+  analysis.py problem start, side to play, correct/wrong lines, crop region
+  timeline.py frames for thumbnail / solution / wrong answers / replay
+  stones.py   clamshell and slate stone textures (numpy)
+  render.py   board, stones, marks and the text panel (Pillow)
+  video.py    frames -> MP4 via ffmpeg, with stone drop-in / capture fade animations
+  posts.py    assets + caption for one post
+  app.py      FastAPI web UI and JSON API
+  web/static  UI; vendor/ holds maxiGos Minimalist+Edit (BSD, (c) FM&SH)
+samples/      Cho Chikun elementary problems (positions only)
+```
+
+Projects are stored under `./data` (override with `TSUMEGOLAB_DATA`). Fonts default to Avenir Next on macOS, with Arial or DejaVu as fallbacks. Set `TSUMEGOLAB_FONT_HEAVY`, `_BOLD` or `_REGULAR` to a `.ttf` path to change them.
+
+## Development
+
+```bash
+uv run pytest
+uv run ruff check src tests && uv run ruff format src tests
+```
+
+## Roadmap
+
+- **Photo or screenshot → SGF**: recognise a board image (cropped diagrams first, then photos of a real board).
+- **Overlay for filmed replays**: put the move counter, player names and a synced digital board on top of hyperlapse footage of a real board.
+- **Publish to Instagram** via the Graph API (needs a Business/Creator account and public media URLs).
+- Stone-click sound effects, themes (board and stone styles), bundled fonts.
+
+The 2023 KataGo-based tsumego analysis code lives on the [`legacy-katago`](https://github.com/ohiliazov/tsumegolab/tree/legacy-katago) branch.

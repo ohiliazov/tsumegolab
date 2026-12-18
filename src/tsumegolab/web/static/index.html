@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>tsumegolab</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">tsumego<span>lab</span></a>
+</header>
+<main>
+  <h1>Make a post</h1>
+  <p class="lead">Upload an SGF, or set up a new problem in the editor. You get a thumbnail, solution and wrong-answer videos, or a game replay, plus a caption.</p>
+
+  <div class="grid cols-3">
+    <div class="card">
+      <h2>Upload SGF</h2>
+      <label class="drop" id="drop">
+        <strong>Drop .sgf files here</strong>
+        or click to choose. Several files make several projects.
+        <input type="file" id="file" accept=".sgf,application/x-go-sgf,text/plain" multiple hidden>
+      </label>
+      <div class="error" id="upload-error"></div>
+    </div>
+
+    <div class="card">
+      <h2>Paste SGF</h2>
+      <textarea id="paste" placeholder="(;GM[1]FF[4]SZ[19]AB[dd]...)"></textarea>
+      <div style="margin-top:10px"><button id="paste-go">Create project</button></div>
+      <div class="error" id="paste-error"></div>
+    </div>
+
+    <div class="card">
+      <h2>New in editor</h2>
+      <p class="hint" style="margin-top:0">Opens an empty board in maxigos, where you can place stones, add variations and crop.</p>
+      <div class="row" style="margin:12px 0">
+        <select id="size" style="width:110px">
+          <option value="19">19×19</option><option value="13">13×13</option><option value="9">9×9</option>
+        </select>
+        <button id="new-go">New problem</button>
+      </div>
+      <div class="soon"><span class="tag">Soon</span> <b>Photo or screenshot → SGF</b>
+        <div class="hint">Board recognition is on the roadmap.</div></div>
+    </div>
+  </div>
+
+  <h2 style="margin-top:36px">Recent projects</h2>
+  <div class="projects" id="projects"></div>
+</main>
+<script src="/static/index.js"></script>
+</body>
+</html>

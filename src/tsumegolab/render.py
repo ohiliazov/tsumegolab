@@ -1,0 +1,515 @@
+"""Renders board frames for Instagram: full-bleed wood board, shaded stones, frosted text panel."""
+
+from __future__ import annotations
+
+import os
+import random
+import textwrap
+from dataclasses import dataclass, field
+from functools import cache
+from typing import Literal
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+
+from .analysis import Region
+from .position import Snapshot
+from .stones import stone_sprite, variant_for
+from .tree import Point
+
+Badge = Literal["correct", "wrong"] | None
+RGB = tuple[int, int, int]
+
+
+@dataclass(frozen=True)
+class Format:
+    width: int
+    height: int
+    safe_top: int = 0  # areas Instagram covers with its own UI (reels)
+    safe_bottom: int = 0
+
+
+FORMATS: dict[str, Format] = {
+    "square": Format(1080, 1080),
+    "portrait": Format(1080, 1350),
+    "reel": Format(1080, 1920, safe_top=220, safe_bottom=380),
+}
+
+
+@dataclass(frozen=True)
+class Theme:
+    wood_light: RGB = (236, 196, 128)
+    wood_dark: RGB = (204, 152, 82)
+    line: RGB = (40, 29, 18)
+    panel: tuple[int, int, int, int] = (20, 16, 12, 178)
+    text: RGB = (255, 255, 255)
+    muted: RGB = (226, 214, 196)
+    neutral: RGB = (246, 186, 72)
+    correct: RGB = (52, 199, 89)
+    wrong: RGB = (255, 69, 58)
+    handle: str = "@tsumegolab"
+
+
+@dataclass
+class Frame:
+    snapshot: Snapshot
+    title: str = ""
+    subtitle: str = ""
+    caption: str = ""
+    badge: Badge = None
+    duration: float = 1.0
+    animate: bool = True  # animate stones appearing/disappearing vs. the previous frame
+
+
+# --------------------------------------------------------------------------- fonts
+
+_FONT_CANDIDATES = {
+    "heavy": [
+        ("/System/Library/Fonts/Avenir Next.ttc", 8),
+        ("/System/Library/Fonts/Supplemental/Arial Black.ttf", 0),
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 0),
+    ],
+    "bold": [
+        ("/System/Library/Fonts/Avenir Next.ttc", 0),
+        ("/System/Library/Fonts/Supplemental/Arial Bold.ttf", 0),
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 0),
+    ],
+    "regular": [
+        ("/System/Library/Fonts/Avenir Next.ttc", 5),
+        ("/System/Library/Fonts/Supplemental/Arial.ttf", 0),
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
+    ],
+}
+
+
+@cache
+def font(weight: str, size: int) -> ImageFont.FreeTypeFont:
+    override = os.environ.get(f"TSUMEGOLAB_FONT_{weight.upper()}")
+    candidates = [(override, 0)] if override else []
+    for path, index in candidates + _FONT_CANDIDATES[weight]:
+        try:
+            return ImageFont.truetype(path, size, index=index)
+        except OSError:
+            continue
+    return ImageFont.load_default(size)
+
+
+def wrap(text: str, fnt: ImageFont.FreeTypeFont, max_width: int, max_lines: int) -> list[str]:
+    lines: list[str] = []
+    for paragraph in text.splitlines() or [""]:
+        words = paragraph.split()
+        if not words:
+            continue
+        current = words[0]
+        for word in words[1:]:
+            if fnt.getlength(f"{current} {word}") <= max_width:
+                current = f"{current} {word}"
+            else:
+                lines.append(current)
+                current = word
+        lines.append(current)
+    if len(lines) > max_lines:
+        lines = lines[:max_lines]
+        lines[-1] = textwrap.shorten(
+            lines[-1] + " …", width=max(8, len(lines[-1])), placeholder=" …"
+        )
+    return lines
+
+
+# --------------------------------------------------------------------------- sprites
+
+SS = 4  # supersampling factor for sprites
+
+
+def _disc_mask(size: int) -> Image.Image:
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
+    return mask
+
+
+@cache
+def shadow_sprite(d: int) -> Image.Image:
+    pad = d // 3
+    size = d + 2 * pad
+    shadow = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).ellipse((pad, pad, pad + d, pad + d), fill=(30, 18, 6, 120))
+    return shadow.filter(ImageFilter.GaussianBlur(d * 0.06))
+
+
+@cache
+def mark_sprite(kind: str, d: int, color: RGB) -> Image.Image:
+    big = d * SS
+    img = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    w = max(SS, int(big * 0.075))
+    c = big / 2
+    r = big * 0.27
+    rgba = (*color, 255)
+    if kind == "circle":
+        draw.ellipse((c - r, c - r, c + r, c + r), outline=rgba, width=w)
+    elif kind == "square":
+        r *= 0.85
+        draw.rectangle((c - r, c - r, c + r, c + r), outline=rgba, width=w)
+    elif kind == "triangle":
+        r *= 1.15
+        pts = [(c, c - r), (c + r * 0.87, c + r * 0.5), (c - r * 0.87, c + r * 0.5)]
+        draw.polygon(pts, outline=rgba, width=w)
+    elif kind == "cross":
+        r *= 0.8
+        draw.line((c - r, c - r, c + r, c + r), fill=rgba, width=w)
+        draw.line((c - r, c + r, c + r, c - r), fill=rgba, width=w)
+    elif kind == "dot":
+        r *= 0.55
+        draw.ellipse((c - r, c - r, c + r, c + r), fill=rgba)
+    return img.resize((d, d), Image.LANCZOS)
+
+
+@cache
+def badge_sprite(kind: str, d: int, color: RGB) -> Image.Image:
+    big = d * SS
+    img = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.ellipse((0, 0, big - 1, big - 1), fill=(*color, 255))
+    w = int(big * 0.12)
+    if kind == "correct":
+        pts = [(big * 0.27, big * 0.52), (big * 0.44, big * 0.68), (big * 0.74, big * 0.36)]
+        draw.line(pts, fill=(255, 255, 255, 255), width=w, joint="curve")
+    else:
+        a, b = big * 0.32, big * 0.68
+        draw.line((a, a, b, b), fill=(255, 255, 255, 255), width=w)
+        draw.line((a, b, b, a), fill=(255, 255, 255, 255), width=w)
+    return img.resize((d, d), Image.LANCZOS)
+
+
+def wood_texture(width: int, height: int, theme: Theme, seed: int = 7) -> Image.Image:
+    """Procedural kaya-like grain: vertical streaks plus slow tone variation."""
+    rng = random.Random(seed)
+
+    def noise(w: int, h: int) -> Image.Image:
+        return Image.frombytes("L", (w, h), bytes(rng.randrange(256) for _ in range(w * h)))
+
+    streaks = noise(width // 3, 24).resize((width, height), Image.BICUBIC)
+    fine = noise(width // 2, 90).resize((width, height), Image.BICUBIC)
+    tone = noise(6, 8).resize((width, height), Image.BICUBIC).filter(ImageFilter.GaussianBlur(40))
+    grain = Image.blend(Image.blend(streaks, fine, 0.35), tone, 0.35)
+    grain = ImageOps.autocontrast(grain, cutoff=1).filter(ImageFilter.GaussianBlur(0.8))
+    grain = grain.point(lambda v: int(70 + v * 0.55))  # keep it subtle
+    return ImageOps.colorize(grain, black=theme.wood_dark, white=theme.wood_light).convert("RGB")
+
+
+# --------------------------------------------------------------------------- renderer
+
+
+def ease_out_cubic(t: float) -> float:
+    return 1 - (1 - t) ** 3
+
+
+def _hoshi(size: int) -> list[int]:
+    if size >= 11:
+        return [3, size // 2, size - 4]
+    if size >= 9:
+        return [2, size // 2, size - 3]
+    return []
+
+
+@dataclass
+class Renderer:
+    board_size: tuple[int, int]
+    region: Region
+    fmt: Format = field(default_factory=lambda: FORMATS["portrait"])
+    theme: Theme = field(default_factory=Theme)
+    caption_lines: int = 0  # caption space to reserve below the board (max over the video)
+
+    def __post_init__(self) -> None:
+        W, H = self.fmt.width, self.fmt.height
+        self.pad = round(W * 0.044)
+        self.title_font = font("heavy", round(W * 0.066))
+        self.subtitle_font = font("bold", round(W * 0.033))
+        self.caption_font = font("regular", round(W * 0.037))
+        self.panel_reserved = self._panel_height(self.caption_lines, True) + self.pad
+        self._layout_board()
+        self.wood = wood_texture(W, H, self.theme)
+        self.base = self._draw_base()
+        self.number_font = font("bold", max(10, round(self.cell * 0.46)))
+        self.number_font_small = font("bold", max(10, round(self.cell * 0.36)))
+        self.label_font = font("bold", max(10, round(self.cell * 0.5)))
+
+    # ---- layout
+
+    def _panel_height(self, caption_lines: int, has_subtitle: bool) -> int:
+        h = self.pad * 0.75 * 2 + self.title_font.size * 1.15
+        if has_subtitle:
+            h += self.subtitle_font.size * 1.45
+        if caption_lines:
+            h += self.pad * 0.5 + caption_lines * self.caption_font.size * 1.3
+        return round(h)
+
+    def _layout_board(self) -> None:
+        W, H = self.fmt.width, self.fmt.height
+        w, h = self.board_size
+        r = self.region
+        ax0, ax1 = 0, W
+        ay0 = self.fmt.safe_top + self.pad * 0.5
+        ay1 = H - self.fmt.safe_bottom - self.panel_reserved
+        edge, cut = 0.78, 0.62
+        mL = edge if r.x0 == 0 else cut
+        mR = edge if r.x1 == w - 1 else cut
+        mT = edge if r.y0 == 0 else cut
+        mB = edge if r.y1 == h - 1 else cut
+        cell = min((ax1 - ax0) / (r.cols - 1 + mL + mR), (ay1 - ay0) / (r.rows - 1 + mT + mB))
+        cell = min(cell, W / 8.0)  # tiny regions: show more board instead of giant stones
+        self.cell = cell
+
+        def place(a0: float, a1: float, lo: int, hi: int, n: int, m0: float, m1: float) -> float:
+            # hug the real board edge and let the cut side continue into the free space
+            at_lo, at_hi = lo == 0, hi == n - 1
+            span = cell * (hi - lo + m0 + m1)
+            if at_lo and not at_hi:
+                start = a0
+            elif at_hi and not at_lo:
+                start = a1 - span
+            else:
+                start = a0 + (a1 - a0 - span) / 2
+            return start + m0 * cell - lo * cell
+
+        self.ox = place(ax0, ax1, r.x0, r.x1, w, mL, mR)
+        self.oy = place(ay0, ay1, r.y0, r.y1, h, mT, mB)
+        self.stone_d = max(4, round(cell * 0.96))
+
+    def px(self, point: Point) -> tuple[float, float]:
+        return self.ox + point[0] * self.cell, self.oy + point[1] * self.cell
+
+    # ---- static board
+
+    def _draw_base(self) -> Image.Image:
+        """Wood + grid + star points, drawn at 2x and downsampled for smooth lines."""
+        k = 2
+        W, H = self.fmt.width, self.fmt.height
+        img = self.wood.resize((W * k, H * k), Image.BICUBIC)
+        draw = ImageDraw.Draw(img)
+        w, h = self.board_size
+        lw = max(2, round(self.cell * 0.035 * k))
+        ew = round(lw * 1.7)
+        x_first, x_last = self.px((0, 0))[0] * k, self.px((w - 1, 0))[0] * k
+        y_first, y_last = self.px((0, 0))[1] * k, self.px((0, h - 1))[1] * k
+        for x in range(w):
+            X = self.px((x, 0))[0] * k
+            width = ew if x in (0, w - 1) else lw
+            draw.line((X, y_first, X, y_last), fill=self.theme.line, width=width)
+        for y in range(h):
+            Y = self.px((0, y))[1] * k
+            width = ew if y in (0, h - 1) else lw
+            draw.line((x_first - ew / 2, Y, x_last + ew / 2, Y), fill=self.theme.line, width=width)
+        r = self.cell * 0.105 * k
+        for x in _hoshi(w):
+            for y in _hoshi(h):
+                X, Y = self.px((x, y))
+                draw.ellipse((X * k - r, Y * k - r, X * k + r, Y * k + r), fill=self.theme.line)
+        return img.resize((W, H), Image.LANCZOS)
+
+    # ---- per-frame drawing
+
+    def _paste_center(self, img: Image.Image, sprite: Image.Image, cx: float, cy: float) -> None:
+        img.alpha_composite(sprite, (round(cx - sprite.width / 2), round(cy - sprite.height / 2)))
+
+    def _stone(
+        self,
+        img: Image.Image,
+        point: Point,
+        color: str,
+        scale: float = 1.0,
+        alpha: float = 1.0,
+        lift: float = 0.0,
+    ) -> None:
+        d = max(4, round(self.stone_d * scale))
+        cx, cy = self.px(point)
+        shadow = shadow_sprite(d)
+        sprite = stone_sprite(color, d, variant_for(point))
+        if alpha < 1:
+            shadow = _fade(shadow, alpha)
+            sprite = _fade(sprite, alpha)
+        off = d * (0.05 + 0.25 * lift)
+        self._paste_center(img, shadow, cx + off * 0.6, cy + off)
+        self._paste_center(img, sprite, cx, cy)
+
+    def _clear_point(self, img: Image.Image, point: Point) -> None:
+        """Hides the grid under a label on an empty intersection."""
+        d = round(self.cell * 0.8)
+        cx, cy = self.px(point)
+        box = (round(cx - d / 2), round(cy - d / 2))
+        patch = self.wood.crop((box[0], box[1], box[0] + d, box[1] + d))
+        img.paste(patch, box, _disc_mask(d))
+
+    def _text(
+        self, img: Image.Image, point: Point, text: str, color: RGB, alpha: float = 1.0
+    ) -> None:
+        fnt = self.number_font if len(text) <= 2 else self.number_font_small
+        cx, cy = self.px(point)
+        layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        ImageDraw.Draw(layer).text(
+            (cx, cy + self.cell * 0.02),
+            text,
+            font=fnt,
+            fill=(*color, round(255 * alpha)),
+            anchor="mm",
+        )
+        img.alpha_composite(layer)
+
+    def _draw_board(
+        self, img: Image.Image, snap: Snapshot, prev: Snapshot | None, t: float
+    ) -> None:
+        appearing: set[Point] = set()
+        vanishing: dict[Point, str] = {}
+        if prev is not None:
+            appearing = {p for p, c in snap.stones.items() if prev.stones.get(p) != c}
+            vanishing = {p: c for p, c in prev.stones.items() if snap.stones.get(p) != c}
+
+        for point, color in vanishing.items():
+            self._stone(img, point, color, scale=1 - 0.12 * t, alpha=1 - ease_out_cubic(t))
+        for point, color in snap.stones.items():
+            if point in appearing:
+                e = ease_out_cubic(t)
+                self._stone(
+                    img, point, color, scale=1 + 0.3 * (1 - e), alpha=min(1, t * 2.2), lift=1 - e
+                )
+            else:
+                self._stone(img, point, color)
+
+        # numbers, marks, labels
+        for point, number in snap.numbers.items():
+            if (point in appearing and t < 0.55) or point in snap.marks or point in snap.labels:
+                continue
+            color = snap.stones.get(point)
+            ink = (255, 255, 255) if color == "B" else (20, 20, 20)
+            if color is None:
+                self._clear_point(img, point)
+                ink = self.theme.line
+            self._text(img, point, str(number), ink)
+        for point, kind in snap.marks.items():
+            color = snap.stones.get(point)
+            ink = (255, 255, 255) if color == "B" else self.theme.line
+            self._paste_center(img, mark_sprite(kind, self.stone_d, ink), *self.px(point))
+        for point, label in snap.labels.items():
+            color = snap.stones.get(point)
+            if color is None:
+                self._clear_point(img, point)
+            ink = (
+                (255, 255, 255)
+                if color == "B"
+                else self.theme.line
+                if color is None
+                else (20, 20, 20)
+            )
+            self._text(img, point, label, ink)
+        last = snap.last_move
+        if (
+            last is not None
+            and last not in snap.numbers
+            and last in snap.stones
+            and not (last in appearing and t < 0.55)
+        ):
+            ink = (255, 255, 255) if snap.stones[last] == "B" else (20, 20, 20)
+            self._paste_center(img, mark_sprite("circle", self.stone_d, ink), *self.px(last))
+
+    def _draw_panel(self, img: Image.Image, frame: Frame) -> None:
+        W, H = self.fmt.width, self.fmt.height
+        theme = self.theme
+        cap_w = W - 2 * self.pad - round(self.pad * 1.5)
+        caption = (
+            wrap(frame.caption, self.caption_font, cap_w, max(self.caption_lines, 0))
+            if frame.caption and self.caption_lines
+            else []
+        )
+        ph = self._panel_height(len(caption), True)
+        x0, x1 = self.pad, W - self.pad
+        y1 = H - self.fmt.safe_bottom - self.pad
+        y0 = y1 - ph
+        box = (x0, y0, x1, y1)
+        radius = round(self.pad * 0.7)
+
+        # frosted glass: blur what is under the panel, then tint it
+        mask = Image.new("L", img.size, 0)
+        ImageDraw.Draw(mask).rounded_rectangle(box, radius=radius, fill=255)
+        blurred = img.crop(box).filter(ImageFilter.GaussianBlur(14))
+        frosted = img.copy()
+        frosted.paste(blurred, box[:2])
+        tint = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        ImageDraw.Draw(tint).rounded_rectangle(box, radius=radius, fill=theme.panel)
+        frosted.alpha_composite(tint)
+        img.paste(frosted, (0, 0), mask)
+
+        accent = {"correct": theme.correct, "wrong": theme.wrong}.get(
+            frame.badge or "", theme.neutral
+        )
+        draw = ImageDraw.Draw(img)
+        stripe = round(self.pad * 0.16)
+        draw.rounded_rectangle(
+            (
+                x0 + radius * 0.55,
+                y0 + radius * 0.8,
+                x0 + radius * 0.55 + stripe,
+                y1 - radius * 0.8,
+            ),
+            radius=stripe,
+            fill=accent,
+        )
+
+        tx = x0 + round(self.pad * 1.05)
+        ty = y0 + round(self.pad * 0.75)
+        if frame.badge:
+            bd = round(self.title_font.size * 0.92)
+            img.alpha_composite(
+                badge_sprite(frame.badge, bd, accent),
+                (tx, round(ty + self.title_font.size * 0.6 - bd / 2)),
+            )
+            tx += bd + round(self.pad * 0.35)
+        title_font = self.title_font
+        max_w = x1 - tx - self.pad * 0.75
+        while title_font.getlength(frame.title) > max_w and title_font.size > 24:
+            title_font = font("heavy", title_font.size - 4)
+        draw.text(
+            (tx, ty + (self.title_font.size - title_font.size) * 0.8),
+            frame.title,
+            font=title_font,
+            fill=theme.text,
+        )
+
+        sy = ty + round(self.title_font.size * 1.2)
+        sx = x0 + round(self.pad * 1.05)
+        if frame.subtitle:
+            draw.text((sx, sy), frame.subtitle, font=self.subtitle_font, fill=theme.muted)
+        draw.text(
+            (x1 - round(self.pad * 0.75), sy),
+            theme.handle,
+            font=self.subtitle_font,
+            fill=(*accent,),
+            anchor="ra",
+        )
+
+        cy = sy + round(self.subtitle_font.size * 1.45 + self.pad * 0.5)
+        for line in caption:
+            draw.text((sx, cy), line, font=self.caption_font, fill=theme.text)
+            cy += round(self.caption_font.size * 1.3)
+
+    def render(self, frame: Frame, prev: Snapshot | None = None, t: float = 1.0) -> Image.Image:
+        """Renders ``frame``; with ``prev`` and t<1 renders a transition from ``prev``."""
+        img = self.base.convert("RGBA")
+        self._draw_board(img, frame.snapshot, prev if t < 1 else None, t)
+        if frame.title or frame.caption:
+            self._draw_panel(img, frame)
+        return img.convert("RGB")
+
+
+def _fade(sprite: Image.Image, alpha: float) -> Image.Image:
+    faded = sprite.copy()
+    faded.putalpha(sprite.getchannel("A").point(lambda v: round(v * alpha)))
+    return faded
+
+
+def caption_lines_needed(frames: list[Frame], fmt: Format, max_lines: int = 5) -> int:
+    W = fmt.width
+    pad = round(W * 0.044)
+    fnt = font("regular", round(W * 0.037))
+    cap_w = W - 2 * pad - round(pad * 1.5)
+    return max(
+        (len(wrap(f.caption, fnt, cap_w, max_lines)) for f in frames if f.caption), default=0
+    )
