@@ -7,6 +7,9 @@ set -euo pipefail
 
 main() {
   cd "$(dirname "$0")/.."
+  # the timer and `make deploy` may overlap: only one deploy at a time
+  exec 9>"/tmp/tsumegolab-deploy.lock"
+  flock -n 9 || { echo "Another deploy is running"; return 0; }
   git fetch --quiet origin main
   local running
   running="$(docker compose -f compose.prod.yaml ps --status running -q web)"

@@ -12,7 +12,7 @@ from typing import Literal
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-from . import moves
+from . import moves, scene
 from .analysis import Region
 from .position import Snapshot
 from .stones import SHADOW_DIR, stone_sprite, variant_for
@@ -39,8 +39,8 @@ FORMATS: dict[str, Format] = {
 
 @dataclass(frozen=True)
 class Theme:
-    wood_light: RGB = (236, 196, 128)
-    wood_dark: RGB = (204, 152, 82)
+    wood_light: RGB = (240, 210, 152)  # kaya
+    wood_dark: RGB = (214, 172, 108)
     line: RGB = (40, 29, 18)
     panel: tuple[int, int, int, int] = (20, 16, 12, 178)
     text: RGB = (255, 255, 255)
@@ -287,7 +287,7 @@ class Renderer:
         ax0, ax1 = 0, W
         ay0 = self.fmt.safe_top + self.pad * 0.5
         ay1 = H - self.fmt.safe_bottom - self.panel_reserved
-        edge, cut = 0.78, 0.62
+        edge, cut = scene.BOARD_BORDER + scene.FLOOR_MARGIN, 0.62
         mL = edge if r.x0 == 0 else cut
         mR = edge if r.x1 == w - 1 else cut
         mT = edge if r.y0 == 0 else cut
@@ -317,14 +317,53 @@ class Renderer:
 
     # ---- static board
 
-    def _draw_base(self) -> Image.Image:
-        """Wood + grid + star points, drawn at 2x and downsampled for smooth lines."""
-        k = 2
-        W, H = self.fmt.width, self.fmt.height
-        img = self.wood.resize((W * k, H * k), Image.BICUBIC)
-        draw = ImageDraw.Draw(img)
+    def board_box(self) -> tuple[float, float, float, float]:
+        """The kaya block in pixels: the outer lines plus the board's border."""
         w, h = self.board_size
-        lw = max(2, round(self.cell * 0.035 * k))
+        m = scene.BOARD_BORDER * self.cell
+        (x0, y0), (x1, y1) = self.px((0, 0)), self.px((w - 1, h - 1))
+        return x0 - m, y0 - m, x1 + m, y1 + m
+
+    def _draw_base(self) -> Image.Image:
+        """The room, the board block on it, and the grid (drawn at 2x for smooth lines)."""
+        W, H = self.fmt.width, self.fmt.height
+        c = self.cell
+        bx0, by0, bx1, by1 = box = self.board_box()
+        reach = scene.CARPET_CELLS * c
+        carpet = (round(bx0 - reach), round(by0 - reach), round(bx1 + reach), round(by1 + reach))
+        img = scene.floor(W, H, carpet, round(c, 2)).convert("RGBA")
+
+        # the bowls and lids stand on the floor, under the board's overhang if they touch it
+        for kind, color, cx, cy, d in scene.furniture(box, c):
+            r = d / 2
+            obj = (cx - r, cy - r, cx + r, cy + r)
+            if obj[2] < 0 or obj[3] < 0 or obj[0] > W or obj[1] > H:
+                continue
+            seed = 7 if color == "B" else 11
+            if kind == "bowl":
+                scene.cast_shadow(img, obj, "ellipse", d * 0.16, d * 0.07, 0.6)
+                sprite = scene.bowl_sprite(round(d), color, self.stone_d, seed)
+            else:
+                scene.cast_shadow(img, obj, "ellipse", d * 0.035, d * 0.03, 0.55)
+                sprite = scene.lid_sprite(round(d), seed)
+            self._paste_center(img, sprite, cx, cy)
+
+        # the kaya block: about 8 cells thick, so a long soft shadow, plus a contact shadow
+        scene.cast_shadow(img, box, "rect", c * 1.1, c * 0.9, 0.55)
+        scene.cast_shadow(img, box, "rect", c * 0.2, c * 0.18, 0.45)
+        ix0, iy0, ix1, iy1 = (round(v) for v in box)
+        top = self.wood.crop((ix0, iy0, ix1, iy1))
+        img.paste(top, (ix0, iy0))
+        bevel = ImageDraw.Draw(img)
+        bw = max(1, round(c * 0.05))
+        bevel.line((ix0, iy1, ix0, iy0, ix1, iy0), fill=(255, 238, 200, 120), width=bw)
+        bevel.line((ix1, iy0, ix1, iy1, ix0, iy1), fill=(120, 84, 40, 160), width=bw)
+
+        k = 2
+        grid = Image.new("RGBA", (W * k, H * k), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(grid)
+        w, h = self.board_size
+        lw = max(2, round(c * 0.035 * k))
         ew = round(lw * 1.7)
         x_first, x_last = self.px((0, 0))[0] * k, self.px((w - 1, 0))[0] * k
         y_first, y_last = self.px((0, 0))[1] * k, self.px((0, h - 1))[1] * k
@@ -336,12 +375,13 @@ class Renderer:
             Y = self.px((0, y))[1] * k
             width = ew if y in (0, h - 1) else lw
             draw.line((x_first - ew / 2, Y, x_last + ew / 2, Y), fill=self.theme.line, width=width)
-        r = self.cell * 0.105 * k
+        r = c * 0.105 * k
         for x in _hoshi(w):
             for y in _hoshi(h):
                 X, Y = self.px((x, y))
                 draw.ellipse((X * k - r, Y * k - r, X * k + r, Y * k + r), fill=self.theme.line)
-        return img.resize((W, H), Image.LANCZOS)
+        img.alpha_composite(grid.resize((W, H), Image.LANCZOS))
+        return img.convert("RGB")
 
     # ---- per-frame drawing
 

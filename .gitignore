@@ -271,3 +271,4 @@ pyrightconfig.json
 data/
 .venv/
 .env.prod
+.DS_Store

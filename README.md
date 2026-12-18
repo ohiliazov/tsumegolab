@@ -35,6 +35,10 @@ uv run tsumegolab render problems/*.sgf --out out/            # auto-detects tsu
 uv run tsumegolab render shusaku.sgf --kind replay --speed 8 --format reel
 ```
 
+## The room
+
+The board stands in a room modelled on the Yugen no Ma (幽玄の間), the Nihon Ki-in's title-match room: a thick kaya board block on a sea-green carpet, with tatami beyond. Black's bowl and upturned lid are at the board's bottom-right, White's at the top-left. The bowls, the board's shadow and the stones all share one light from the up-left. Cropped problems show the floor only beyond the board's real edges. The room code is in `scene.py`.
+
 ## Move animations
 
 Each move is animated according to its kind, so a tesuji lands differently from a blunder. Colours follow the usual review convention: best blue, good green, bad amber, mistake red.
@@ -66,6 +70,7 @@ src/tsumegolab/
   tree.py     parse result -> navigable node tree, coordinates
   position.py board state while walking the tree (captures, move numbers, markup)
   analysis.py problem start, side to play, correct/wrong lines, crop region
+  scene.py    the room: carpet, tatami, kaya board block, bowls and lids
   moves.py    move kinds (good/best/bad/mistake) and their animation timing
   timeline.py frames for thumbnail / solution / wrong answers / replay
   stones.py   clamshell and slate stone textures (numpy)
