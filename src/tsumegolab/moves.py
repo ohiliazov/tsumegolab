@@ -1,4 +1,4 @@
-"""Move kinds (regular / good / best / bad / very bad) and how each one is animated.
+"""Move kinds (regular / good / best / bad / mistake) and how each one is animated.
 
 Kinds come from the SGF itself, so they can be set in the maxiGos editor:
 
@@ -32,13 +32,21 @@ LABEL: dict[MoveKind, str] = {
     "good": "Good move",
     "best": "Best move",
     "bad": "Bad move",
-    "very_bad": "Very bad move",
+    "very_bad": "Mistake",
 }
+# the usual review colours: best blue, good green, bad amber, mistake red
 COLOR: dict[MoveKind, tuple[int, int, int]] = {
-    "good": (52, 199, 89),
-    "best": (255, 190, 20),
-    "bad": (255, 140, 0),
-    "very_bad": (255, 50, 40),
+    "best": (24, 128, 255),
+    "good": (40, 190, 80),
+    "bad": (255, 168, 0),
+    "very_bad": (240, 40, 40),
+}
+# glyph ink on the badge: dark on amber, where white would not read
+INK: dict[MoveKind, tuple[int, int, int]] = {
+    "best": (255, 255, 255),
+    "good": (255, 255, 255),
+    "bad": (60, 36, 0),
+    "very_bad": (255, 255, 255),
 }
 
 _GLYPH_KIND: dict[str, MoveKind] = {
@@ -135,7 +143,7 @@ def stone_motion(kind: MoveKind, tau: float, cell: float) -> tuple[float, float,
 
 
 def board_shake(kind: MoveKind, tau: float, cell: float) -> tuple[int, int]:
-    """Whole-board shake for very bad moves."""
+    """Whole-board shake for mistakes."""
     if kind != "very_bad" or tau < IMPACT:
         return 0, 0
     after = tau - IMPACT

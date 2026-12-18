@@ -183,15 +183,6 @@ def badge_sprite(kind: str, d: int, color: RGB) -> Image.Image:
 
 
 @cache
-def glow_sprite(size: int, color: RGB) -> Image.Image:
-    alpha = ImageOps.invert(Image.radial_gradient("L").resize((size, size), Image.BICUBIC))
-    alpha = alpha.point(lambda v: round(255 * (v / 255) ** 2.2))
-    glow = Image.new("RGBA", (size, size), (*color, 0))
-    glow.putalpha(alpha)
-    return glow
-
-
-@cache
 def _vignette_mask(size: tuple[int, int]) -> Image.Image:
     w, h = size
     g = Image.radial_gradient("L").resize((round(w * 1.15), round(h * 1.15)), Image.BICUBIC)
@@ -208,7 +199,7 @@ def vignette(size: tuple[int, int], color: RGB, strength: float) -> Image.Image:
 
 
 @cache
-def glyph_badge(glyph: str, d: int, color: RGB) -> Image.Image:
+def glyph_badge(glyph: str, d: int, color: RGB, ink: RGB = (255, 255, 255)) -> Image.Image:
     big = d * SS
     img = Image.new("RGBA", (big, big), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
@@ -220,7 +211,7 @@ def glyph_badge(glyph: str, d: int, color: RGB) -> Image.Image:
         (big / 2, big / 2 + big * 0.02),
         glyph,
         font=font("heavy", size),
-        fill=(255, 255, 255, 255),
+        fill=(*ink, 255),
         anchor="mm",
     )
     return img.resize((d, d), Image.LANCZOS)
@@ -419,8 +410,6 @@ class Renderer:
         kind = snap.move_kind if played is not None else "regular"
         landed = not animating or tau >= moves.IMPACT
 
-        if animating and played is not None:
-            self._effect_under(img, played, kind, tau)
         fade = moves.clamp((tau - moves.IMPACT) / moves.CAPTURE_FADE) if animating else 1.0
         for point, color in vanishing.items():
             self._stone(img, point, color, scale=1 - 0.12 * fade, alpha=1 - ease_out_cubic(fade))
@@ -483,16 +472,6 @@ class Renderer:
 
     # ---- move-kind effects
 
-    def _effect_under(self, img: Image.Image, point: Point, kind: str, tau: float) -> None:
-        """Glow on the board under the stone (best / very bad)."""
-        if kind not in ("best", "very_bad") or tau < moves.IMPACT * 0.6:
-            return
-        after = tau - moves.IMPACT * 0.6
-        strength = math.exp(-2.6 * after) * (0.85 if kind == "best" else 0.6)
-        size = round(self.cell * 3.2)
-        glow = glow_sprite(size, moves.COLOR[kind])
-        self._paste_center(img, _fade(glow, strength), *self.px(point))
-
     def _effect_over(self, img: Image.Image, point: Point, kind: str, tau: float) -> None:
         if kind == "regular" or tau < moves.IMPACT:
             return
@@ -554,7 +533,9 @@ class Renderer:
         scale = 1.18 * ease_out_cubic(min(1, pop / 0.7)) - 0.18 * moves.clamp((pop - 0.7) / 0.3)
         d = max(6, round(self.cell * 0.56 * scale))
         cx, cy = self.px(point)
-        sprite = glyph_badge(moves.GLYPH[kind], max(6, round(self.cell * 0.56)), moves.COLOR[kind])
+        sprite = glyph_badge(
+            moves.GLYPH[kind], max(6, round(self.cell * 0.56)), moves.COLOR[kind], moves.INK[kind]
+        )
         if d != sprite.width:
             sprite = sprite.resize((d, d), Image.LANCZOS)
         self._paste_center(img, sprite, cx + self.cell * 0.36, cy - self.cell * 0.36)

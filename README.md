@@ -37,15 +37,15 @@ uv run tsumegolab render shusaku.sgf --kind replay --speed 8 --format reel
 
 ## Move animations
 
-Each move is animated according to its kind, so a tesuji lands differently from a blunder:
+Each move is animated according to its kind, so a tesuji lands differently from a blunder. Colours follow the usual review convention: best blue, good green, bad amber, mistake red.
 
 | Kind | Mark it in maxiGos | or in SGF | Animation |
 |---|---|---|---|
 | Regular | | | the stone drops in |
-| Good (suji) | *Good move* once | `TE[1]`, `IT[]`, `!`, `!?` | green ripple, green **!** badge |
-| Best (tesuji) | *Good move* twice | `TE[2]`, `!!`, `N[Tesuji]` | the stone slams down, gold glow, double ring and rays, **!!** badge, longer hold |
-| Bad | *Bad move* once | `BM[1]`, `DO[]`, `?`, `?!` | the stone wobbles, orange ring, **?** badge |
-| Very bad | *Bad move* twice | `BM[2]`, `??` | heavy slam, red shockwave, board shake, red flash at the edges, **??** badge, longer hold |
+| Good (suji) | *Good move* once | `TE[1]`, `IT[]`, `!`, `!?` | **green** ripple and **!** badge |
+| Best (tesuji) | *Good move* twice | `TE[2]`, `!!`, `N[Tesuji]` | the stone slams down, **blue** double ring and rays, **!!** badge, longer hold |
+| Bad | *Bad move* once | `BM[1]`, `DO[]`, `?`, `?!` | the stone wobbles, **amber** ring and **?** badge |
+| Mistake | *Bad move* twice | `BM[2]`, `??` | heavy slam, **red** shockwave, board shake, red flash at the edges, **??** badge, longer hold |
 
 Glyphs count when they are the move's name, or stand alone at the start or end of its comment. A question like "Can Black live?" does not count. The badge stays next to the stone until the next move. In replays, marked moves pause long enough for the effect to play.
 
@@ -66,7 +66,7 @@ src/tsumegolab/
   tree.py     parse result -> navigable node tree, coordinates
   position.py board state while walking the tree (captures, move numbers, markup)
   analysis.py problem start, side to play, correct/wrong lines, crop region
-  moves.py    move kinds (good/best/bad/very bad) and their animation timing
+  moves.py    move kinds (good/best/bad/mistake) and their animation timing
   timeline.py frames for thumbnail / solution / wrong answers / replay
   stones.py   clamshell and slate stone textures (numpy)
   render.py   board, stones, marks and the text panel (Pillow)

@@ -164,20 +164,20 @@ async function load() {
 }
 
 const KINDS = [
-  ["best", "!!", "#ffbe14", "Best"],
-  ["good", "!", "#34c759", "Good"],
-  ["bad", "?", "#ff8c00", "Bad"],
-  ["very_bad", "??", "#ff3228", "Very bad"],
+  ["best", "!!", "#1880ff", "Best"],
+  ["good", "!", "#28be50", "Good"],
+  ["bad", "?", "#ffa800", "Bad", "#3c2400"],
+  ["very_bad", "??", "#f02828", "Mistake"],
 ];
 
 function renderKinds(counts) {
   const root = $("kinds");
   root.innerHTML = "";
-  for (const [key, glyph, color, label] of KINDS) {
+  for (const [key, glyph, color, label, ink = "#fff"] of KINDS) {
     const n = counts[key] || 0;
     const el = document.createElement("span");
     el.className = `kind${n ? "" : " zero"}`;
-    el.innerHTML = `<i style="background:${color}">${glyph}</i>${label} · ${n}`;
+    el.innerHTML = `<i style="background:${color};color:${ink}">${glyph}</i>${label} · ${n}`;
     root.append(el);
   }
 }
