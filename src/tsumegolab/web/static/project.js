@@ -163,6 +163,25 @@ async function load() {
   if (Object.keys(p.outputs).length) showResults(p.outputs, p.caption);
 }
 
+const KINDS = [
+  ["best", "!!", "#ffbe14", "Best"],
+  ["good", "!", "#34c759", "Good"],
+  ["bad", "?", "#ff8c00", "Bad"],
+  ["very_bad", "??", "#ff3228", "Very bad"],
+];
+
+function renderKinds(counts) {
+  const root = $("kinds");
+  root.innerHTML = "";
+  for (const [key, glyph, color, label] of KINDS) {
+    const n = counts[key] || 0;
+    const el = document.createElement("span");
+    el.className = `kind${n ? "" : " zero"}`;
+    el.innerHTML = `<i style="background:${color}">${glyph}</i>${label} · ${n}`;
+    root.append(el);
+  }
+}
+
 function applySummary(summary, first) {
   state.summary = summary;
   if (first) state.kind = summary.kind;
@@ -176,6 +195,7 @@ function applySummary(summary, first) {
   syncSeg("fmt", "fmt");
   syncSeg("crop", "crop");
   renderLines();
+  renderKinds(summary.move_kinds || {});
   replayLength();
   refresh();
 }

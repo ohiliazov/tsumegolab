@@ -16,6 +16,7 @@ from .analysis import (
     start_node,
     to_play,
 )
+from .moves import MIN_HOLD
 from .position import Position, Snapshot
 from .render import Frame
 from .tree import GameRecord
@@ -130,6 +131,8 @@ def _line_frames(
         duration = opts.move_seconds
         if comment and not is_last:
             duration = max(duration, reading_time(comment))
+        if node.move:
+            duration = max(duration, MIN_HOLD[pos.move_kind])
         frames.append(
             Frame(
                 pos.snapshot(),
@@ -194,13 +197,14 @@ def replay_frames(record: GameRecord, opts: ReplayOptions) -> list[Frame]:
             number += 1
         pos.apply(node, number if (opts.number_moves and node.move) else None)
         comment = clean_comment(node.comment) if opts.show_comments else ""
+        hold = MIN_HOLD[pos.move_kind] if node.move else 0.0
         frames.append(
             Frame(
                 pos.snapshot(),
                 title=title,
                 subtitle=f"Move {pos.move_number}",
                 caption=comment,
-                duration=max(step, reading_time(comment)) if comment else step,
+                duration=max(step, hold, reading_time(comment) if comment else 0.0),
             )
         )
     result = record.info("RE")

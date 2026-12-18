@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import random
 import textwrap
@@ -11,6 +12,7 @@ from typing import Literal
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
+from . import moves
 from .analysis import Region
 from .position import Snapshot
 from .stones import SHADOW_DIR, stone_sprite, variant_for
@@ -180,6 +182,50 @@ def badge_sprite(kind: str, d: int, color: RGB) -> Image.Image:
     return img.resize((d, d), Image.LANCZOS)
 
 
+@cache
+def glow_sprite(size: int, color: RGB) -> Image.Image:
+    alpha = ImageOps.invert(Image.radial_gradient("L").resize((size, size), Image.BICUBIC))
+    alpha = alpha.point(lambda v: round(255 * (v / 255) ** 2.2))
+    glow = Image.new("RGBA", (size, size), (*color, 0))
+    glow.putalpha(alpha)
+    return glow
+
+
+@cache
+def _vignette_mask(size: tuple[int, int]) -> Image.Image:
+    w, h = size
+    g = Image.radial_gradient("L").resize((round(w * 1.15), round(h * 1.15)), Image.BICUBIC)
+    g = g.crop(
+        ((g.width - w) // 2, (g.height - h) // 2, (g.width - w) // 2 + w, (g.height - h) // 2 + h)
+    )
+    return g.point(lambda v: round(255 * max(0.0, (v / 255 - 0.45) / 0.55) ** 1.6))
+
+
+def vignette(size: tuple[int, int], color: RGB, strength: float) -> Image.Image:
+    layer = Image.new("RGBA", size, (*color, 0))
+    layer.putalpha(_vignette_mask(size).point(lambda v: round(v * strength)))
+    return layer
+
+
+@cache
+def glyph_badge(glyph: str, d: int, color: RGB) -> Image.Image:
+    big = d * SS
+    img = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    border = max(SS, round(big * 0.08))
+    draw.ellipse((0, 0, big - 1, big - 1), fill=(255, 255, 255, 255))
+    draw.ellipse((border, border, big - 1 - border, big - 1 - border), fill=(*color, 255))
+    size = round(big * (0.62 if len(glyph) == 1 else 0.5))
+    draw.text(
+        (big / 2, big / 2 + big * 0.02),
+        glyph,
+        font=font("heavy", size),
+        fill=(255, 255, 255, 255),
+        anchor="mm",
+    )
+    return img.resize((d, d), Image.LANCZOS)
+
+
 def wood_texture(width: int, height: int, theme: Theme, seed: int = 7) -> Image.Image:
     """Procedural kaya-like grain: vertical streaks plus slow tone variation."""
     rng = random.Random(seed)
@@ -319,9 +365,11 @@ class Renderer:
         scale: float = 1.0,
         alpha: float = 1.0,
         lift: float = 0.0,
+        dx: float = 0.0,
     ) -> None:
         d = max(4, round(self.stone_d * scale))
         cx, cy = self.px(point)
+        cx += dx
         shadow = shadow_sprite(d)
         sprite = stone_sprite(color, d, variant_for(point))
         if alpha < 1:
@@ -355,28 +403,39 @@ class Renderer:
         img.alpha_composite(layer)
 
     def _draw_board(
-        self, img: Image.Image, snap: Snapshot, prev: Snapshot | None, t: float
+        self, img: Image.Image, snap: Snapshot, prev: Snapshot | None, elapsed: float | None
     ) -> None:
+        """Draws stones and markup. With ``prev`` and ``elapsed`` (seconds into this frame)
+        it animates the change from ``prev``: the played stone moves according to its kind,
+        other new stones drop in, captured stones fade out."""
+        animating = prev is not None and elapsed is not None
         appearing: set[Point] = set()
         vanishing: dict[Point, str] = {}
-        if prev is not None:
+        if animating:
             appearing = {p for p, c in snap.stones.items() if prev.stones.get(p) != c}
             vanishing = {p: c for p, c in prev.stones.items() if snap.stones.get(p) != c}
+        tau = elapsed or 0.0
+        played = snap.last_move if snap.last_move in appearing else None
+        kind = snap.move_kind if played is not None else "regular"
+        landed = not animating or tau >= moves.IMPACT
 
+        if animating and played is not None:
+            self._effect_under(img, played, kind, tau)
+        fade = moves.clamp((tau - moves.IMPACT) / moves.CAPTURE_FADE) if animating else 1.0
         for point, color in vanishing.items():
-            self._stone(img, point, color, scale=1 - 0.12 * t, alpha=1 - ease_out_cubic(t))
+            self._stone(img, point, color, scale=1 - 0.12 * fade, alpha=1 - ease_out_cubic(fade))
         for point, color in snap.stones.items():
             if point in appearing:
-                e = ease_out_cubic(t)
-                self._stone(
-                    img, point, color, scale=1 + 0.3 * (1 - e), alpha=min(1, t * 2.2), lift=1 - e
+                scale, alpha, lift, dx = moves.stone_motion(
+                    kind if point == played else "regular", tau, self.cell
                 )
+                self._stone(img, point, color, scale=scale, alpha=alpha, lift=lift, dx=dx)
             else:
                 self._stone(img, point, color)
 
         # numbers, marks, labels
         for point, number in snap.numbers.items():
-            if (point in appearing and t < 0.55) or point in snap.marks or point in snap.labels:
+            if (point in appearing and not landed) or point in snap.marks or point in snap.labels:
                 continue
             color = snap.stones.get(point)
             ink = (255, 255, 255) if color == "B" else (20, 20, 20)
@@ -384,10 +443,10 @@ class Renderer:
                 self._clear_point(img, point)
                 ink = self.theme.line
             self._text(img, point, str(number), ink)
-        for point, kind in snap.marks.items():
+        for point, mark in snap.marks.items():
             color = snap.stones.get(point)
             ink = (255, 255, 255) if color == "B" else self.theme.line
-            self._paste_center(img, mark_sprite(kind, self.stone_d, ink), *self.px(point))
+            self._paste_center(img, mark_sprite(mark, self.stone_d, ink), *self.px(point))
         for point, label in snap.labels.items():
             color = snap.stones.get(point)
             if color is None:
@@ -405,10 +464,100 @@ class Renderer:
             last is not None
             and last not in snap.numbers
             and last in snap.stones
-            and not (last in appearing and t < 0.55)
+            and snap.move_kind == "regular"
+            and not (last in appearing and not landed)
         ):
             ink = (255, 255, 255) if snap.stones[last] == "B" else (20, 20, 20)
             self._paste_center(img, mark_sprite("circle", self.stone_d, ink), *self.px(last))
+
+        if animating and played is not None:
+            self._effect_over(img, played, kind, tau)
+        if last is not None and last in snap.stones and snap.move_kind != "regular":
+            pop = (
+                1.0
+                if not animating or last not in appearing
+                else moves.clamp((tau - moves.IMPACT) / 0.28)
+            )
+            if pop > 0:
+                self._badge(img, last, snap.move_kind, pop)
+
+    # ---- move-kind effects
+
+    def _effect_under(self, img: Image.Image, point: Point, kind: str, tau: float) -> None:
+        """Glow on the board under the stone (best / very bad)."""
+        if kind not in ("best", "very_bad") or tau < moves.IMPACT * 0.6:
+            return
+        after = tau - moves.IMPACT * 0.6
+        strength = math.exp(-2.6 * after) * (0.85 if kind == "best" else 0.6)
+        size = round(self.cell * 3.2)
+        glow = glow_sprite(size, moves.COLOR[kind])
+        self._paste_center(img, _fade(glow, strength), *self.px(point))
+
+    def _effect_over(self, img: Image.Image, point: Point, kind: str, tau: float) -> None:
+        if kind == "regular" or tau < moves.IMPACT:
+            return
+        after = tau - moves.IMPACT
+        color = moves.COLOR[kind]
+        cx, cy = self.px(point)
+        c = self.cell
+        k = 2  # supersample the effect layer for smooth rings
+        reach = {"good": 1.7, "best": 2.6, "bad": 1.5, "very_bad": 2.6}[kind]
+        half = round(c * (reach + 0.3))
+        layer = Image.new("RGBA", (half * 2 * k, half * 2 * k), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(layer)
+        o = half * k
+
+        def ring(delay: float, length: float, width: float) -> None:
+            u = (after - delay) / length
+            if not 0 <= u <= 1:
+                return
+            r = (0.5 + (reach - 0.5) * ease_out_cubic(u)) * c * k
+            alpha = round(255 * (1 - u) ** 1.5)
+            w = max(2, round(width * c * k * (1 - 0.5 * u)))
+            draw.ellipse((o - r, o - r, o + r, o + r), outline=(*color, alpha), width=w)
+
+        if kind == "good":
+            ring(0.0, 0.6, 0.09)
+        elif kind == "bad":
+            ring(0.0, 0.65, 0.08)
+        else:
+            ring(0.0, 0.75, 0.11)
+            ring(0.14, 0.8, 0.07)
+        if kind == "best":  # rays bursting out
+            u = after / 0.65
+            if 0 <= u <= 1:
+                e = ease_out_cubic(u)
+                alpha = round(255 * (1 - u))
+                for i in range(12):
+                    a = i * math.pi / 6 + math.pi / 12
+                    r0 = (0.65 + 1.4 * e) * c * k
+                    r1 = r0 + (0.45 * (1 - u) + 0.08) * c * k
+                    draw.line(
+                        (
+                            o + r0 * math.cos(a),
+                            o + r0 * math.sin(a),
+                            o + r1 * math.cos(a),
+                            o + r1 * math.sin(a),
+                        ),
+                        fill=(*color, alpha),
+                        width=max(2, round(0.07 * c * k)),
+                    )
+        layer = layer.resize((half * 2, half * 2), Image.LANCZOS)
+        img.alpha_composite(layer, (round(cx - half), round(cy - half)))
+        if kind == "very_bad":  # a red flash closing in from the edges
+            strength = math.exp(-4.5 * after) * 0.55
+            if strength > 0.02:
+                img.alpha_composite(vignette(img.size, moves.COLOR[kind], strength))
+
+    def _badge(self, img: Image.Image, point: Point, kind: str, pop: float) -> None:
+        # overshoot pop: 0 -> 1.18 -> 1
+        scale = 1.18 * ease_out_cubic(min(1, pop / 0.7)) - 0.18 * moves.clamp((pop - 0.7) / 0.3)
+        d = max(6, round(self.cell * 0.56 * scale))
+        cx, cy = self.px(point)
+        sprite = glyph_badge(moves.GLYPH[kind], max(6, round(self.cell * 0.56)), moves.COLOR[kind])
+        if d != sprite.width:
+            sprite = sprite.resize((d, d), Image.LANCZOS)
+        self._paste_center(img, sprite, cx + self.cell * 0.36, cy - self.cell * 0.36)
 
     def _draw_panel(self, img: Image.Image, frame: Frame) -> None:
         W, H = self.fmt.width, self.fmt.height
@@ -490,10 +639,19 @@ class Renderer:
             draw.text((sx, cy), line, font=self.caption_font, fill=theme.text)
             cy += round(self.caption_font.size * 1.3)
 
-    def render(self, frame: Frame, prev: Snapshot | None = None, t: float = 1.0) -> Image.Image:
-        """Renders ``frame``; with ``prev`` and t<1 renders a transition from ``prev``."""
+    def render(
+        self, frame: Frame, prev: Snapshot | None = None, elapsed: float | None = None
+    ) -> Image.Image:
+        """Renders ``frame`` settled, or ``elapsed`` seconds into its change from ``prev``."""
         img = self.base.convert("RGBA")
-        self._draw_board(img, frame.snapshot, prev if t < 1 else None, t)
+        animating = prev is not None and elapsed is not None
+        self._draw_board(img, frame.snapshot, prev if animating else None, elapsed)
+        if animating and frame.snapshot.last_move is not None:
+            dx, dy = moves.board_shake(frame.snapshot.move_kind, elapsed, self.cell)
+            if dx or dy:
+                shaken = img.copy()
+                shaken.paste(img, (dx, dy))
+                img = shaken
         if frame.title or frame.caption:
             self._draw_panel(img, frame)
         return img.convert("RGB")

@@ -30,7 +30,7 @@ def test_transition_frame_renders(sabaki_sgf):
     record = load_sgf(sabaki_sgf)
     frames = solution_frames(record, TsumegoOptions())
     renderer = Renderer(record.size, auto_region(record))
-    a = renderer.render(frames[2], frames[1].snapshot, 0.3)
+    a = renderer.render(frames[2], frames[1].snapshot, 0.1)  # seconds into the drop
     b = renderer.render(frames[2])
     assert a.tobytes() != b.tobytes()
 

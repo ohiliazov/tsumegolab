@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
+from .moves import GLYPH, move_kind
 from .tree import GameNode, GameRecord, Point, human_point, parse_point, parse_points
 
 Verdict = Literal["correct", "wrong"]
@@ -93,9 +94,10 @@ def to_play(record: GameRecord) -> str:
 
 def _signal(node: GameNode, player: str) -> Verdict | None:
     text = f"{node.name}\n{node.comment}"
-    if "BM" in node.props or WRONG_RE.search(text):
+    own_move = node.move is not None and node.move[0] == player
+    if (own_move and "BM" in node.props) or WRONG_RE.search(text):
         return "wrong"
-    if "TE" in node.props or CORRECT_RE.search(text) or RIGHT_RE.search(text):
+    if (own_move and "TE" in node.props) or CORRECT_RE.search(text) or RIGHT_RE.search(text):
         return "correct"
     if f"G{player}" in node.props:
         return "correct"
@@ -113,7 +115,7 @@ def _label(nodes: list[GameNode], size: tuple[int, int]) -> str:
                 point = parse_point(raw, size)
             except ValueError:
                 point = None
-            parts.append(f"{color} {human_point(point, size)}")
+            parts.append(f"{color} {human_point(point, size)}{GLYPH.get(move_kind(node), '')}")
     return ", ".join(parts) if parts else "(no moves)"
 
 
@@ -215,6 +217,15 @@ def auto_region(record: GameRecord, margin: int = 1, snap: int = 3) -> Region:
     return region
 
 
+def _kind_counts(record: GameRecord) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for node in record.root.iter_subtree():
+        kind = move_kind(node)
+        if kind != "regular":
+            counts[kind] = counts.get(kind, 0) + 1
+    return counts
+
+
 def summary(record: GameRecord) -> dict:
     kind = guess_kind(record)
     region = auto_region(record)
@@ -232,5 +243,6 @@ def summary(record: GameRecord) -> dict:
         "region": region.to_dict(),
         "info": info,
         "comment": start_node(record).comment,
+        "move_kinds": _kind_counts(record),
         "lines": [line.to_dict() for line in problem_lines(record)] if kind == "tsumego" else [],
     }

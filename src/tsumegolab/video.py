@@ -6,6 +6,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from .moves import EFFECT_SECONDS
 from .render import Frame, Renderer
 
 
@@ -22,12 +23,13 @@ def encode(
     renderer: Renderer,
     out: Path,
     fps: int = 30,
-    transition: float = 0.22,
 ) -> float:
     """Renders and encodes ``frames``; returns the video duration in seconds.
 
-    Stones that appear or disappear between consecutive frames are animated over
-    ``transition`` seconds (capped at half of the frame's own duration).
+    When stones change between consecutive frames, the change is animated: the played
+    stone moves and the board reacts according to its move kind (see ``moves``), other
+    stones drop in and captures fade out. If a frame is too short for its animation
+    (fast replays), the animation is sped up to fit in 60% of the frame.
     """
     W, H = renderer.fmt.width, renderer.fmt.height
     cmd = [
@@ -44,11 +46,14 @@ def encode(
     prev = None
     try:
         for frame in frames:
-            n_trans = 0
             if prev is not None and frame.animate and prev.stones != frame.snapshot.stones:
-                n_trans = max(1, min(round(transition * fps), int(frame.duration * fps / 2)))
-                for i in range(1, n_trans + 1):
-                    img = renderer.render(frame, prev, i / (n_trans + 1))
+                snap = frame.snapshot
+                kind = snap.move_kind if snap.last_move in snap.stones else "regular"
+                length = EFFECT_SECONDS[kind]
+                speed = max(1.0, length / (0.6 * frame.duration))
+                n_anim = max(1, round(length / speed * fps))
+                for i in range(1, n_anim + 1):
+                    img = renderer.render(frame, prev, i / fps * speed)
                     proc.stdin.write(img.tobytes())
                     emitted += 1
             elapsed += frame.duration

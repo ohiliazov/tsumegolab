@@ -35,10 +35,26 @@ uv run tsumegolab render problems/*.sgf --out out/            # auto-detects tsu
 uv run tsumegolab render shusaku.sgf --kind replay --speed 8 --format reel
 ```
 
+## Move animations
+
+Each move is animated according to its kind, so a tesuji lands differently from a blunder:
+
+| Kind | Mark it in maxiGos | or in SGF | Animation |
+|---|---|---|---|
+| Regular | | | the stone drops in |
+| Good (suji) | *Good move* once | `TE[1]`, `IT[]`, `!`, `!?` | green ripple, green **!** badge |
+| Best (tesuji) | *Good move* twice | `TE[2]`, `!!`, `N[Tesuji]` | the stone slams down, gold glow, double ring and rays, **!!** badge, longer hold |
+| Bad | *Bad move* once | `BM[1]`, `DO[]`, `?`, `?!` | the stone wobbles, orange ring, **?** badge |
+| Very bad | *Bad move* twice | `BM[2]`, `??` | heavy slam, red shockwave, board shake, red flash at the edges, **??** badge, longer hold |
+
+Glyphs count when they are the move's name, or stand alone at the start or end of its comment. A question like "Can Black live?" does not count. The badge stays next to the stone until the next move. In replays, marked moves pause long enough for the effect to play.
+
+Try it with `samples/move-kinds.sgf`.
+
 ## How the SGF is read
 
 - **Problem position**: the root node plus any setup-only nodes after it. The side to play comes from `PL`, else from the first move.
-- **Correct or wrong**: each line is judged by its last signal. That is a comment or name containing *Correct*, *RIGHT*, *OK*, *Wrong*, *Incorrect* or *Fail*, a `TE`/`BM` move annotation, or `GB`/`GW`. If only correct lines are marked, unmarked lines count as wrong (the goproblems convention), and the reverse. If nothing is marked, the first variation is the solution. You can override any of this in the UI.
+- **Correct or wrong**: each line is judged by its last signal. That is a comment or name containing *Correct*, *RIGHT*, *OK*, *Wrong*, *Incorrect* or *Fail*, a `TE`/`BM` annotation on the solver's own move, or `GB`/`GW`. If only correct lines are marked, unmarked lines count as wrong (the goproblems convention), and the reverse. If nothing is marked, the first variation is the solution. You can override any of this in the UI.
 - **Crop**: a `VW` property, which is what maxiGos saves when you crop, is used if present. Otherwise the crop is the area around every stone in the tree plus a margin. Sides within 3 lines of the edge snap to it, so corners and sides read as corners and sides.
 - **Tsumego vs replay**: 3+ setup stones and fewer than 60 main-line moves means a problem; anything else is a game.
 
@@ -50,14 +66,15 @@ src/tsumegolab/
   tree.py     parse result -> navigable node tree, coordinates
   position.py board state while walking the tree (captures, move numbers, markup)
   analysis.py problem start, side to play, correct/wrong lines, crop region
+  moves.py    move kinds (good/best/bad/very bad) and their animation timing
   timeline.py frames for thumbnail / solution / wrong answers / replay
   stones.py   clamshell and slate stone textures (numpy)
   render.py   board, stones, marks and the text panel (Pillow)
-  video.py    frames -> MP4 via ffmpeg, with stone drop-in / capture fade animations
+  video.py    frames -> MP4 via ffmpeg, playing each move's animation
   posts.py    assets + caption for one post
   app.py      FastAPI web UI and JSON API
   web/static  UI; vendor/ holds maxiGos Minimalist+Edit (BSD, (c) FM&SH)
-samples/      Cho Chikun elementary problems (positions only)
+samples/      Cho Chikun elementary problems (positions only), move-kinds.sgf demo
 ```
 
 Projects are stored under `./data` (override with `TSUMEGOLAB_DATA`). Fonts default to Avenir Next on macOS, with Arial or DejaVu as fallbacks. Set `TSUMEGOLAB_FONT_HEAVY`, `_BOLD` or `_REGULAR` to a `.ttf` path to change them.

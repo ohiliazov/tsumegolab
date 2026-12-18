@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .moves import MoveKind, move_kind
 from .sgf import SGFBoard, SGFBoardError
 from .sgf.enums import Location, Player
 from .tree import GameNode, Point, parse_point, parse_points
@@ -22,6 +23,7 @@ class Snapshot:
     marks: dict[Point, str] = field(default_factory=dict)
     labels: dict[Point, str] = field(default_factory=dict)
     move_number: int = 0
+    move_kind: MoveKind = "regular"  # of last_move
 
 
 class Position:
@@ -33,6 +35,7 @@ class Position:
         self.move_number = 0
         self.marks: dict[Point, str] = {}
         self.labels: dict[Point, str] = {}
+        self.move_kind: MoveKind = "regular"
 
     def _set(self, point: Point, loc: Location) -> None:
         self.board._set_coord(point, loc)
@@ -70,6 +73,7 @@ class Position:
         if (move := node.move) is not None:
             color, raw = move
             self.play(color, parse_point(raw, self.size), number)
+            self.move_kind = move_kind(node)
         self.marks = {}
         for prop, kind in MARK_PROPS.items():
             for point in parse_points(node.get_all(prop), self.size):
@@ -101,4 +105,5 @@ class Position:
             marks=dict(self.marks),
             labels=dict(self.labels),
             move_number=self.move_number,
+            move_kind=self.move_kind,
         )

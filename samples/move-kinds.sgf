@@ -1,0 +1,8 @@
+(;GM[1]FF[4]CA[UTF-8]SZ[9]GN[Move kinds demo]PL[B]
+AB[cc][dc][ec]AW[cd][dd][ed][fc]
+(;B[fd]C[A regular move.]
+;W[ge]TE[1]C[Good move: TE[1\] (maxiGos "Good move" once).]
+;B[fe]TE[2]C[Best move: TE[2\] (maxiGos "Good move" twice). Captures.]
+;W[gd]BM[1]C[Bad move: BM[1\] (maxiGos "Bad move" once).]
+;B[gc]C[Correct])
+(;B[gc]BM[2]C[Very bad move: BM[2\] (maxiGos "Bad move" twice). Black dies. Wrong]))
