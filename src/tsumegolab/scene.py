@@ -127,7 +127,7 @@ def tilted_stone(color: str, d: int, variant: int, axis: int, squash: float) -> 
     a = math.radians(axis + 90)
     n = (math.sin(tip) * math.cos(a), -math.sin(tip) * math.sin(a), math.cos(tip))
     lam = (n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]) / LIGHT[2]
-    tone = min(1.12, max(0.55, lam))
+    tone = 1 + 0.25 * (min(1.2, max(0.6, lam)) - 1)  # glazed stones stay evenly lit
     rgb = out.convert("RGB").point(lambda v: min(255, round(v * tone)))
     rgb.putalpha(out.getchannel("A"))
     return rgb
@@ -145,7 +145,7 @@ def _heap(d: int, color: str, stone_d: int, seed: int) -> tuple[tuple, ...]:
     count = int((inner / (stone_d / 2)) ** 2) + 4
     out = []
     # deeper layers first (a touch smaller and in shadow), then the top of the heap
-    for scale, tone, n in ((0.86, 0.58, 1.6), (0.93, 0.78, 1.2), (1.0, 1.0, 1.1)):
+    for scale, tone, n in ((0.86, 0.9, 1.6), (0.93, 0.95, 1.2), (1.0, 1.0, 1.1)):
         for _ in range(round(count * n)):
             a = rng.random() * 2 * math.pi
             rad = math.sqrt(rng.random()) * (inner - stone_d * 0.2)
@@ -170,7 +170,8 @@ def _bowl_masks(d: int) -> tuple[np.ndarray, Image.Image]:
     # the lip shades the stones on the side the light comes from
     l2 = -np.array(SHADOW_DIR)
     toward = np.clip(ux * l2[0] + uy * l2[1], 0, 1)
-    dark = np.clip((r - 0.25) / 0.5, 0, 1) * toward * 0.6 + 0.12 * (r / MOUTH) ** 4
+    # only a thin shadow under the lip on the side the light comes from
+    dark = np.clip((r - 0.62) / 0.15, 0, 1) * toward * 0.35
     dark = np.where(r < MOUTH, dark, 0)
     shade = Image.fromarray((dark.clip(0, 1) * 255).astype(np.uint8), "L").filter(
         ImageFilter.GaussianBlur(d * 0.02)
@@ -192,7 +193,7 @@ def bowl_sprite(d: int, color: str, stone_d: int, seed: int, taken: int = 0) -> 
     keep = len(heap) - min(taken, top - 4)
     pile = Image.new("RGBA", (d, d), (0, 0, 0, 0))
     # the heap goes deeper than we can see: no wood shows between the stones
-    deep = (92, 92, 90, 255) if color == "W" else (14, 14, 16, 255)
+    deep = (176, 176, 172, 255) if color == "W" else (26, 26, 28, 255)
     pile.paste(deep, (0, 0), _soft_disc(d, MOUTH * d / 2 - 2, 3))
     for variant, size, axis, squash, tone, px, py in heap[:keep]:
         sprite = tilted_stone(color, size, variant, axis, squash)
