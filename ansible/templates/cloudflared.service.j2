@@ -1,0 +1,15 @@
+{{ managed_marker }}
+[Unit]
+Description=cloudflared tunnel ({{ project }})
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+TimeoutStartSec=0
+Type=notify
+ExecStart=/usr/bin/cloudflared --no-autoupdate --metrics {{ cf_metrics }} --config {{ cf_config }} tunnel run
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

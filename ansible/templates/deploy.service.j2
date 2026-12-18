@@ -1,0 +1,10 @@
+{{ managed_marker }}
+[Unit]
+Description=Deploy {{ project }} from origin/main
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User={{ pi_user }}
+ExecStart={{ deploy_dir }}/deploy/update.sh

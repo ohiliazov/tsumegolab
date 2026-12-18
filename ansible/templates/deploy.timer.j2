@@ -1,0 +1,10 @@
+{{ managed_marker }}
+[Unit]
+Description=Deploy {{ project }} when main moves
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=3min
+
+[Install]
+WantedBy=timers.target

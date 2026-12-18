@@ -1,0 +1,7 @@
+{{ managed_marker }}
+tunnel: {{ tunnel_id }}
+credentials-file: /root/.cloudflared/{{ tunnel_id }}.json
+ingress:
+  - hostname: {{ cf_domain }}
+    service: http://localhost:{{ web_port }}
+  - service: http_status:404

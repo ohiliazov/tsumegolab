@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import html
 import io
+import os
 import re
+import secrets
 import time
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -33,8 +37,42 @@ STATIC = Path(__file__).parent / "web" / "static"
 OUTPUT_FILES = {"thumbnail.png", "solution.mp4", "wrong.mp4", "replay.mp4", "caption.txt"}
 CHARSET_RE = re.compile(rb"CA\[([^\]]+)\]")
 
+# Paths anyone may fetch: generated media (Instagram downloads it by URL) and the health check.
+PUBLIC_PATHS = ("/files/", "/healthz")
+
 app = FastAPI(title="tsumegolab")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+def _authorized(header: str, password: str) -> bool:
+    scheme, _, encoded = header.partition(" ")
+    if scheme.lower() != "basic":
+        return False
+    try:
+        _, _, given = base64.b64decode(encoded).decode().partition(":")
+    except (binascii.Error, UnicodeDecodeError):
+        return False
+    return secrets.compare_digest(given.encode(), password.encode())
+
+
+@app.middleware("http")
+async def basic_auth(request: Request, call_next):
+    """With TSUMEGOLAB_PASSWORD set, everything except PUBLIC_PATHS needs it (any username)."""
+    password = os.environ.get("TSUMEGOLAB_PASSWORD")
+    if not password or request.url.path.startswith(PUBLIC_PATHS):
+        return await call_next(request)
+    if _authorized(request.headers.get("authorization", ""), password):
+        return await call_next(request)
+    return Response(
+        "Password required",
+        status_code=401,
+        headers={"WWW-Authenticate": 'Basic realm="tsumegolab"'},
+    )
+
+
+@app.get("/healthz")
+def healthz() -> dict:
+    return {"ok": True}
 
 
 def projects() -> Projects:

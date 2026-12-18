@@ -1,0 +1,14 @@
+.git
+.github
+.venv
+.claude
+.ruff_cache
+.pytest_cache
+**/__pycache__
+data
+docs
+samples
+tests
+ansible
+deploy
+Dockerfile

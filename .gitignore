@@ -270,3 +270,4 @@ pyrightconfig.json
 # tsumegolab
 data/
 .venv/
+.env.prod

@@ -1,0 +1,151 @@
+---
+# Sets up tsumegolab on the shared Raspberry Pi, next to trilens, cooking-recipe-cloud and
+# ohiliazov-pi. Everything it creates is namespaced by `project`; it refuses to take over a
+# hostname or port that another project already uses.
+#   make pi-setup
+- name: Set up the tsumegolab Pi deployment
+  hosts: pi
+  vars:
+    project: tsumegolab
+    cf_domain: tsumegolab.ohiliazov.com
+    pi_user: "{{ ansible_facts.user_id }}"
+    pi_home: "{{ ansible_facts.user_dir }}"
+    deploy_dir: "{{ pi_home }}/{{ project }}"
+    repo_url: https://github.com/ohiliazov/{{ project }}.git
+    web_port: 8500
+    cf_tunnel_name: "{{ project }}"
+    cf_config_dir: /etc/cloudflared
+    cf_config: "{{ cf_config_dir }}/{{ project }}.yml"
+    cf_service: "cloudflared-{{ project }}"
+    cf_metrics: 127.0.0.1:20500
+    cf_user_dir: "{{ pi_home }}/.cloudflared"
+    deploy_unit: "{{ project }}-deploy"
+    managed_marker: "# managed by {{ project }} — ansible/pi.yml. Do not edit by hand."
+
+  tasks:
+    - name: Find hostnames routed by other projects
+      ansible.builtin.shell: >-
+        grep -lE '^\s*-?\s*hostname:\s*{{ cf_domain | regex_escape }}\s*$' {{ cf_config_dir }}/*.yml
+        | grep -vx '{{ cf_config }}' || true
+      register: hostname_elsewhere
+      changed_when: false
+
+    - name: Refuse a hostname another project routes
+      ansible.builtin.assert:
+        that: hostname_elsewhere.stdout | length == 0
+        fail_msg: "{{ cf_domain }} is already routed by {{ hostname_elsewhere.stdout }}"
+
+    - name: Check whether tsumegolab is already set up here
+      ansible.builtin.stat:
+        path: "{{ cf_config }}"
+      register: existing_setup
+
+    - name: Find who listens on our ports
+      ansible.builtin.command: ss -ltnH '( sport = :{{ web_port }} or sport = :{{ cf_metrics.split(':')[1] }} )'
+      register: port_users
+      changed_when: false
+
+    - name: Refuse ports another project holds on first setup
+      ansible.builtin.assert:
+        that: existing_setup.stat.exists or port_users.stdout | length == 0
+        fail_msg: "Ports {{ web_port }} / {{ cf_metrics }} are in use: {{ port_users.stdout }}"
+
+    - name: Check out the repository
+      ansible.builtin.git:
+        repo: "{{ repo_url }}"
+        dest: "{{ deploy_dir }}"
+        version: main
+        update: false
+
+    - name: Create the production env file (keeps an existing password)
+      ansible.builtin.template:
+        src: env.prod.j2
+        dest: "{{ deploy_dir }}/.env.prod"
+        mode: "0600"
+        force: false
+
+    - name: Look up the tunnel
+      ansible.builtin.command: cloudflared tunnel list --name {{ cf_tunnel_name }} --output json
+      register: tunnel_list
+      changed_when: false
+
+    - name: Create the tunnel
+      ansible.builtin.command: cloudflared tunnel create {{ cf_tunnel_name }}
+      when: (tunnel_list.stdout | from_json or []) | length == 0
+      changed_when: true
+
+    - name: Look up the tunnel id
+      ansible.builtin.command: cloudflared tunnel list --name {{ cf_tunnel_name }} --output json
+      register: tunnel_final
+      changed_when: false
+
+    - name: Record the tunnel id
+      ansible.builtin.set_fact:
+        tunnel_id: "{{ (tunnel_final.stdout | from_json)[0].id }}"
+
+    - name: Route DNS to the tunnel
+      ansible.builtin.command: cloudflared tunnel route dns {{ cf_tunnel_name }} {{ cf_domain }}
+      register: dns_route
+      failed_when: dns_route.rc != 0 and 'already exists' not in dns_route.stderr
+      changed_when: "'already configured' not in dns_route.stderr"
+
+    - name: Write the cloudflared config
+      ansible.builtin.template:
+        src: cloudflared.yml.j2
+        dest: "{{ cf_config }}"
+        mode: "0644"
+      become: true
+      notify: Restart cloudflared
+
+    - name: Copy the tunnel credentials to root
+      ansible.builtin.copy:
+        src: "{{ cf_user_dir }}/{{ tunnel_id }}.json"
+        dest: "/root/.cloudflared/{{ tunnel_id }}.json"
+        remote_src: true
+        mode: "0600"
+      become: true
+      notify: Restart cloudflared
+
+    - name: Install the cloudflared service
+      ansible.builtin.template:
+        src: cloudflared.service.j2
+        dest: "/etc/systemd/system/{{ cf_service }}.service"
+        mode: "0644"
+      become: true
+      notify: Restart cloudflared
+
+    - name: Install the deploy service and timer
+      ansible.builtin.template:
+        src: "deploy.{{ item }}.j2"
+        dest: "/etc/systemd/system/{{ deploy_unit }}.{{ item }}"
+        mode: "0644"
+      loop: [service, timer]
+      become: true
+
+    - name: Build and start the app
+      ansible.builtin.command: "{{ deploy_dir }}/deploy/update.sh --force"
+      changed_when: true
+
+    - name: Enable and start the cloudflared service
+      ansible.builtin.systemd:
+        name: "{{ cf_service }}"
+        daemon_reload: true
+        enabled: true
+        state: started
+      become: true
+
+    - name: Enable the deploy timer
+      ansible.builtin.systemd:
+        name: "{{ deploy_unit }}.timer"
+        daemon_reload: true
+        enabled: true
+        state: started
+      become: true
+
+  handlers:
+    - name: Restart cloudflared
+      ansible.builtin.systemd:
+        name: "{{ cf_service }}"
+        daemon_reload: true
+        state: restarted
+      become: true

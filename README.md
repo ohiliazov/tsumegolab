@@ -86,6 +86,17 @@ uv run pytest
 uv run ruff check src tests && uv run ruff format src tests
 ```
 
+## Deployment
+
+Production runs on the shared Raspberry Pi at **https://tsumegolab.ohiliazov.com**, next to trilens and cooking-recipe-cloud. It has its own Cloudflare tunnel (`cloudflared-tsumegolab`) and listens on `127.0.0.1:8500`.
+
+- **Password:** the web UI asks for a password (any username). `/files/<project>/<file>` and `/healthz` stay public, so the Instagram API can download the thumbnail and videos by URL. Print the password with `make pi-password`.
+- **Deploys:** pushing to `main` deploys within about 3 minutes. The `tsumegolab-deploy.timer` on the Pi runs `deploy/update.sh`, which pulls `main` and rebuilds the image if it moved. The repo is public, so the Pi pulls rather than hosting a GitHub Actions runner that pull requests from forks could reach. `make deploy` deploys right away.
+- **Setup:** `make pi-setup` (Ansible, idempotent) creates the tunnel, the DNS record, the env file with a generated password, and the timer, then deploys.
+- **Logs:** `make pi-logs`.
+
+In the container, Inter replaces Avenir Next, which only exists on macOS. Projects live in the `tsumegolab_data` Docker volume.
+
 ## Roadmap
 
 - **Photo or screenshot → SGF**: recognise a board image (cropped diagrams first, then photos of a real board).

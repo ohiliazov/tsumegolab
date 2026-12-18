@@ -70,3 +70,21 @@ def test_bad_input(client):
 def test_decode_sgf_charset():
     raw = "(;CA[Shift_JIS]GN[本因坊秀策])".encode("shift_jis")
     assert "本因坊秀策" in decode_sgf(raw)
+
+
+def test_password_guards_everything_but_files(client, sabaki_sgf, monkeypatch):
+    pid = create(client, sabaki_sgf)
+    client.post(f"/api/projects/{pid}/render", json={"fmt": "square", "move_seconds": 0.4})
+    monkeypatch.setenv("TSUMEGOLAB_PASSWORD", "s3cret")
+
+    for path in ("/", f"/p/{pid}", "/api/projects", "/static/style.css"):
+        res = client.get(path)
+        assert res.status_code == 401, path
+        assert res.headers["www-authenticate"].startswith("Basic")
+    assert client.get("/api/projects", auth=("me", "wrong")).status_code == 401
+    assert client.get("/api/projects", auth=("anyone", "s3cret")).status_code == 200
+    assert client.delete(f"/api/projects/{pid}").status_code == 401
+
+    # Instagram fetches media by URL, so outputs stay public
+    assert client.get(f"/files/{pid}/thumbnail.png").status_code == 200
+    assert client.get("/healthz").json() == {"ok": True}
