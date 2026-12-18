@@ -1,10 +1,18 @@
-"""Stone textures: clamshell whites with striations and glossy reflections, matte slate blacks.
+"""Stone textures: clamshell whites and matte slate blacks, rendered from a small 3D model.
+
+A go stone is a lens: seen from above, its top is a shallow spherical cap. A clamshell
+white is cut out of a thick shell whose growth layers are (nearly) flat sheets, tilted
+relative to the stone's face. The stripes you see are where those sheets cross the domed
+surface, so they bow over the high centre, crowd together where the rim falls away on one
+side and stretch or even hook back on the other side. We model exactly that instead of
+painting 2D stripes, which is why the centre and the sides look different.
 
 Each texture is rendered once at high resolution with numpy and downsampled per size.
 """
 
 from __future__ import annotations
 
+import math
 import random
 from functools import cache
 
@@ -12,18 +20,22 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 MASTER = 512  # texture resolution before downsampling
-WHITE_VARIANTS = 4
+WHITE_VARIANTS = 6
+CAP_HEIGHT = 0.42  # dome height relative to stone radius (~4.6 mm on an 11 mm radius)
 LIGHT = np.array([-0.45, -0.55, 0.70])
 LIGHT = LIGHT / np.linalg.norm(LIGHT)
 
 
-def _sphere(size: int) -> tuple[np.ndarray, ...]:
+def _lens(size: int) -> dict[str, np.ndarray]:
+    """Surface position and normal of the stone's top cap for every pixel."""
     c = (np.arange(size) + 0.5) / size * 2 - 1
-    xx, yy = np.meshgrid(c, c)
-    r2 = xx**2 + yy**2
-    inside = r2 <= 1.0
-    zz = np.sqrt(np.clip(1 - r2, 0, 1))
-    return xx, yy, zz, r2, inside
+    x, y = np.meshgrid(c, c)
+    r2 = x**2 + y**2
+    rc = (1 + CAP_HEIGHT**2) / (2 * CAP_HEIGHT)  # radius of the sphere the cap is cut from
+    zc = np.sqrt(np.clip(rc**2 - r2, 0, None))
+    z = zc - (rc - CAP_HEIGHT)  # 0 at the rim, CAP_HEIGHT in the middle
+    nx, ny, nz = x / rc, y / rc, zc / rc
+    return {"x": x, "y": y, "z": np.clip(z, 0, None), "nx": nx, "ny": ny, "nz": nz, "r2": r2}
 
 
 def _alpha(r2: np.ndarray, size: int) -> np.ndarray:
@@ -31,79 +43,113 @@ def _alpha(r2: np.ndarray, size: int) -> np.ndarray:
     return np.clip((1 - np.sqrt(r2)) / edge, 0, 1)
 
 
+def _lambert(g: dict[str, np.ndarray]) -> np.ndarray:
+    return np.clip(g["nx"] * LIGHT[0] + g["ny"] * LIGHT[1] + g["nz"] * LIGHT[2], 0, 1)
+
+
+def _reflected(g: dict[str, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+    """Direction the camera (looking straight down) sees reflected at each pixel."""
+    return 2 * g["nz"] * g["nx"], 2 * g["nz"] * g["ny"]
+
+
 def _window(
-    xx: np.ndarray,
-    yy: np.ndarray,
-    theta: tuple[float, float],
-    radius: tuple[float, float],
-    soft: float,
+    rx: np.ndarray, ry: np.ndarray, box: tuple[float, float, float, float], soft: float
 ) -> np.ndarray:
-    """A window reflection on a glossy sphere: a soft patch bounded by angle and radius,
-    so its edges curve with the stone like in a photo."""
-    t = np.arctan2(yy, xx)
-    r = np.sqrt(xx**2 + yy**2)
-    t0, t1 = theta
-    ft = np.clip(np.minimum(t - t0, t1 - t) / soft, 0, 1)
-    fr = np.clip(np.minimum(r - radius[0], radius[1] - r) / soft, 0, 1)
-    return ft * fr
+    """A rectangular window light, seen in the stone's mirror reflection."""
+    x0, y0, x1, y1 = box
+    fx = np.clip(np.minimum(rx - x0, x1 - rx) / soft, 0, 1)
+    fy = np.clip(np.minimum(ry - y0, y1 - ry) / soft, 0, 1)
+    return fx * fy
+
+
+def _smooth_noise(rng: np.random.Generator, n: int, sigma: float) -> np.ndarray:
+    """1D random noise blurred with a gaussian of ``sigma`` samples, scaled to 0..1."""
+    noise = rng.standard_normal(n + int(8 * sigma))
+    k = np.arange(-int(4 * sigma), int(4 * sigma) + 1)
+    kernel = np.exp(-0.5 * (k / max(sigma, 1e-3)) ** 2)
+    smooth = np.convolve(noise, kernel / kernel.sum(), mode="valid")[:n]
+    return (smooth - smooth.min()) / (np.ptp(smooth) + 1e-9)
+
+
+def _layer_profile(rng: np.random.Generator, samples: int = 8192) -> np.ndarray:
+    """Density of the shell across its layers: broad soft bands plus fine growth lines."""
+    broad = _smooth_noise(rng, samples, sigma=samples * 0.012)
+    medium = _smooth_noise(rng, samples, sigma=samples * 0.003)
+    # growth lines: many thin lines, denser inside the broad bands, like the real shell
+    fine = np.zeros(samples)
+    density = 0.35 + broad
+    positions = rng.choice(samples, size=420, p=density / density.sum())
+    fine[positions] += rng.uniform(0.35, 1.0, size=positions.size)
+    k = np.arange(-30, 31)
+    fine = np.convolve(fine, np.exp(-0.5 * (k / 7.0) ** 2), mode="same")
+    fine /= np.percentile(fine, 99.5) + 1e-9
+    bands = np.clip((broad - 0.4) / 0.6, 0, 1) ** 1.2
+    return np.clip(0.55 * bands + 0.15 * medium * bands + 0.45 * np.clip(fine, 0, 1), 0, 1)
 
 
 @cache
 def _white_master(variant: int) -> Image.Image:
-    rng = random.Random(1000 + variant)
-    xx, yy, zz, r2, inside = _sphere(MASTER)
-    lambert = np.clip(xx * LIGHT[0] + yy * LIGHT[1] + zz * LIGHT[2], 0, 1)
+    seed = random.Random(1000 + variant)
+    rng = np.random.default_rng(1000 + variant)
+    g = _lens(MASTER)
 
-    # striations: gently curved parallel bands at a random angle
-    angle = rng.uniform(-0.5, 0.5) + (np.pi / 2 if variant % 2 else 0)
-    u = xx * np.cos(angle) + yy * np.sin(angle)
-    v = -xx * np.sin(angle) + yy * np.cos(angle)
-    w = u + rng.uniform(0.15, 0.45) * v**2
-    bands = np.zeros_like(w)
-    for _ in range(3):  # broad soft bands
-        freq = rng.uniform(3, 8)
-        bands += rng.uniform(0.6, 1.0) * np.sin(freq * np.pi * w + rng.uniform(0, 2 * np.pi))
-    for _ in range(3):  # fine growth lines riding on them
-        freq = rng.uniform(25, 45)
-        bands += rng.uniform(0.15, 0.3) * np.sin(freq * np.pi * w + rng.uniform(0, 2 * np.pi))
-    bands = (bands - bands.min()) / (np.ptp(bands) + 1e-9)
-    bands = np.clip((bands - 0.35) / 0.65, 0, 1)
+    # orientation of the shell's growth layers relative to the stone face:
+    # tilt from the face normal (90° = layers standing upright) and azimuth
+    tilt = math.radians(seed.uniform(42, 72))
+    azimuth = seed.uniform(0, 2 * math.pi)
+    normal = np.array(
+        [math.sin(tilt) * math.cos(azimuth), math.sin(tilt) * math.sin(azimuth), math.cos(tilt)]
+    )
+    # layers are gently curved (the shell is big but not flat): measure distance
+    # to a far-away centre instead of a plane
+    distance = seed.uniform(5, 14)
+    centre = -normal * distance
+    s = np.sqrt((g["x"] - centre[0]) ** 2 + (g["y"] - centre[1]) ** 2 + (g["z"] - centre[2]) ** 2)
+    s -= distance
+    span = seed.uniform(1.6, 2.4)  # how many stone radii the whole profile covers
+    profile = _layer_profile(rng)
+    grid = np.linspace(-span, span, profile.size)
+    density = np.interp(s, grid, profile)
 
-    base = np.array([248, 247, 243], dtype=float)
-    stripe = np.array([222, 222, 218], dtype=float)
-    col = base * (1 - 0.6 * bands[..., None]) + stripe * (0.6 * bands[..., None])
-    shade = 0.78 + 0.22 * lambert
-    col *= shade[..., None]
-    col *= (1 - 0.10 * r2**3)[..., None]  # darker towards the rim
+    base = np.array([248, 247, 242], dtype=float)
+    stripe = np.array([214, 213, 207], dtype=float)
+    col = base + (stripe - base) * (0.75 * density)[..., None]
 
-    # glossy reflections: a big window up-left and a small one on the right
-    spec = 0.8 * _window(xx, yy, (-2.75, -2.05), (0.48, 0.86), 0.05)
-    spec += 0.6 * _window(xx, yy, (-0.15, 0.42), (0.74, 0.92), 0.04)
-    spec *= inside
+    lambert = _lambert(g)
+    col *= (0.80 + 0.20 * lambert)[..., None]
+    col *= (0.90 + 0.10 * g["nz"] ** 4)[..., None]  # the steep rim catches less light
+
+    # glossy polish: mirror reflections of two windows, placed in reflection space so
+    # they stretch and bend with the dome
+    rx, ry = _reflected(g)
+    spec = 0.72 * _window(rx, ry, (-0.70, -0.62, -0.36, -0.22), 0.07)
+    spec += 0.45 * _window(rx, ry, (0.66, -0.06, 0.86, 0.30), 0.06)
+    spec += 0.05 * (1 - g["nz"]) ** 2  # faint fresnel sheen at the rim
     col = col * (1 - spec[..., None]) + 255 * spec[..., None]
 
-    alpha = _alpha(r2, MASTER)
+    alpha = _alpha(g["r2"], MASTER)
     rgba = np.dstack([np.clip(col, 0, 255), alpha * 255]).astype(np.uint8)
-    img = Image.fromarray(rgba, "RGBA")
-    return img.filter(ImageFilter.GaussianBlur(0.6))
+    return Image.fromarray(rgba, "RGBA").filter(ImageFilter.GaussianBlur(0.5))
 
 
 @cache
 def _black_master() -> Image.Image:
-    xx, yy, zz, r2, _ = _sphere(MASTER)
-    nx, ny, nz = xx, yy, zz
-    lambert = np.clip(nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2], 0, 1)
-    # reflection vector for a viewer looking straight down
-    rz = 2 * lambert * nz - LIGHT[2]
-    sheen = np.clip(rz, 0, 1) ** 3  # broad, soft: slate is matte
-    glint = np.clip(rz, 0, 1) ** 40
-    base = np.array([26, 26, 29], dtype=float)
+    g = _lens(MASTER)
+    lambert = _lambert(g)
+    rx, ry = _reflected(g)
+    # matte slate: a broad soft sheen where the camera sees the light reflected
+    d2 = (rx - LIGHT[0]) ** 2 + (ry - LIGHT[1]) ** 2
+    sheen = np.exp(-d2 / 0.18)
+    glint = np.exp(-d2 / 0.02)
+    base = np.array([24, 24, 27], dtype=float)
     col = base * (0.75 + 0.35 * lambert)[..., None]
-    col += (42 * sheen + 14 * glint)[..., None]
-    col *= (1 - 0.25 * r2**4)[..., None]
-    alpha = _alpha(r2, MASTER)
+    col += (38 * sheen + 12 * glint)[..., None]
+    col *= (0.82 + 0.18 * g["nz"] ** 3)[..., None]
+    rng = np.random.default_rng(7)
+    col += rng.normal(0, 1.6, size=g["x"].shape)[..., None]  # fine stone grain
+    alpha = _alpha(g["r2"], MASTER)
     rgba = np.dstack([np.clip(col, 0, 255), alpha * 255]).astype(np.uint8)
-    return Image.fromarray(rgba, "RGBA")
+    return Image.fromarray(rgba, "RGBA").filter(ImageFilter.GaussianBlur(0.5))
 
 
 @cache
@@ -114,4 +160,4 @@ def stone_sprite(color: str, d: int, variant: int = 0) -> Image.Image:
 
 def variant_for(point: tuple[int, int]) -> int:
     x, y = point
-    return (x * 7 + y * 13 + x * y) % WHITE_VARIANTS
+    return (x * 7 + y * 13 + x * y * 3) % WHITE_VARIANTS
