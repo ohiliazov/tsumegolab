@@ -136,3 +136,10 @@ input[type=range] { flex: 1; accent-color: var(--accent); }
   display: inline-flex; align-items: center; justify-content: center; font-size: 12px; padding: 0 5px;
 }
 .kind.zero { opacity: .45; }
+
+header.top a.signout { color: #ffffffb0; font-size: 14px; text-decoration: none; }
+header.top a.signout:hover { color: #fff; }
+.publish .ig-status { margin-top: 12px; display: flex; align-items: center; gap: 8px; }
+.publish .ig-status:empty { display: none; }
+.publish .ig-status a { font-weight: 600; color: var(--ink); }
+.publish .ig-status .spinner { border-color: #2a211940; border-top-color: var(--ink); }

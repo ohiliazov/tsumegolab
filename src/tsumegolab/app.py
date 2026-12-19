@@ -2,23 +2,19 @@
 
 from __future__ import annotations
 
-import base64
-import binascii
 import html
 import io
-import os
 import re
-import secrets
 import time
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import analysis
+from . import analysis, auth, publishing
 from .analysis import Region
 from .posts import make_replay_post, make_tsumego_post
 from .render import FORMATS, Renderer
@@ -34,40 +30,22 @@ from .timeline import (
 from .tree import GameRecord, SGFError, load_sgf
 
 STATIC = Path(__file__).parent / "web" / "static"
-OUTPUT_FILES = {"thumbnail.png", "solution.mp4", "wrong.mp4", "replay.mp4", "caption.txt"}
+OUTPUT_FILES = {
+    "thumbnail.png",
+    "thumbnail.jpg",  # made when publishing: Instagram only takes JPEG
+    "solution.mp4",
+    "wrong.mp4",
+    "replay.mp4",
+    "caption.txt",
+}
 CHARSET_RE = re.compile(rb"CA\[([^\]]+)\]")
 
-# Paths anyone may fetch: generated media (Instagram downloads it by URL) and the health check.
-PUBLIC_PATHS = ("/files/", "/healthz")
-
-app = FastAPI(title="tsumegolab")
+app = FastAPI(title="tsumegolab", lifespan=publishing.lifespan)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
-
-
-def _authorized(header: str, password: str) -> bool:
-    scheme, _, encoded = header.partition(" ")
-    if scheme.lower() != "basic":
-        return False
-    try:
-        _, _, given = base64.b64decode(encoded).decode().partition(":")
-    except (binascii.Error, UnicodeDecodeError):
-        return False
-    return secrets.compare_digest(given.encode(), password.encode())
-
-
-@app.middleware("http")
-async def basic_auth(request: Request, call_next):
-    """With TSUMEGOLAB_PASSWORD set, everything except PUBLIC_PATHS needs it (any username)."""
-    password = os.environ.get("TSUMEGOLAB_PASSWORD")
-    if not password or request.url.path.startswith(PUBLIC_PATHS):
-        return await call_next(request)
-    if _authorized(request.headers.get("authorization", ""), password):
-        return await call_next(request)
-    return Response(
-        "Password required",
-        status_code=401,
-        headers={"WWW-Authenticate": 'Basic realm="tsumegolab"'},
-    )
+# Sign-in (GitHub or the password); /files/ and /healthz stay public, see auth.PUBLIC_PATHS.
+app.middleware("http")(auth.guard)
+app.include_router(auth.router)
+app.include_router(publishing.router)
 
 
 @app.get("/healthz")
