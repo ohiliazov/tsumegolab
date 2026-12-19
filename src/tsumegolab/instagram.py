@@ -32,7 +32,7 @@ SCOPES = "instagram_business_basic,instagram_business_content_publish"
 
 REFRESH_AFTER = 7 * 86400  # Meta allows a refresh once the token is a day old; it lives 60 days
 MAX_CAPTION = 2200
-MAX_HASHTAGS = 30
+MAX_HASHTAGS = 5  # Instagram cut the limit from 30 to 5 per post
 # Meta: poll "once per minute, for no more than 5 minutes". Images are ready at once, so start
 # quick and back off to a minute.
 POLL_DELAYS = (3, 5, 10, 15, 30, 60, 60, 60, 60, 60)
@@ -303,7 +303,7 @@ def check_caption(caption: str) -> str:
     if len(caption) > MAX_CAPTION:
         raise InstagramError(f"The caption is {len(caption)} characters; Instagram allows 2200")
     if (tags := caption.count("#")) > MAX_HASHTAGS:
-        raise InstagramError(f"The caption has {tags} hashtags; Instagram allows 30")
+        raise InstagramError(f"The caption has {tags} hashtags; Instagram allows 5")
     return caption
 
 

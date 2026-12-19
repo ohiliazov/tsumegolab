@@ -71,7 +71,7 @@ A rendered project can be posted to @tsumegolab from its page: the *Publish to I
 
 It uses the [Instagram API with Instagram Login](https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login) and its [content publishing](https://developers.facebook.com/docs/instagram-platform/content-publishing/) flow: one media container per item, created from a public URL under `TSUMEGOLAB_PUBLIC_URL/files/...`, polled until `FINISHED` (quickly at first, then once a minute, for at most about 5 minutes as Meta asks), then `media_publish`. Instagram only takes JPEG images, so a `thumbnail.jpg` copy is made when publishing. Publishing runs in the background; its state is kept in the project's `publish.json`, so the page can be closed meanwhile.
 
-Limits that apply (Meta docs, December 2026): 50 published posts per account per 24 hours, a carousel counting as one (the page shows the live quota); captions up to 2,200 characters and 30 hashtags; reels 3 s to 15 min, MP4/H.264, at most 300 MB. Our videos already fit.
+Limits that apply (Meta docs, December 2026): 50 published posts per account per 24 hours, a carousel counting as one (the page shows the live quota); captions up to 2,200 characters and 5 hashtags (Instagram cut it from 30; a caption with more is refused before anything is sent); reels 3 s to 15 min, MP4/H.264, at most 300 MB. Our videos already fit.
 
 The token is a long-lived (60-day) Instagram user token. It stays on the server in `<data>/instagram.json` (mode 600) and never reaches the browser. The app refreshes it once it is a week old, checking every 12 hours and before each publish, so it does not lapse while the app keeps running. If it does lapse (the app was down for two months), connect again.
 

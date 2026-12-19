@@ -91,8 +91,10 @@ def test_caption_limits():
     assert instagram.check_caption("  hi #go  ") == "hi #go"
     with pytest.raises(InstagramError, match="2200"):
         instagram.check_caption("x" * 2201)
-    with pytest.raises(InstagramError, match="hashtags"):
-        instagram.check_caption(" ".join(f"#t{i}" for i in range(31)))
+    five = "#tsumego #baduk #weiqi #igo #lifeanddeath"
+    assert instagram.check_caption(f"Black to play.\n\n{five}").endswith(five)
+    with pytest.raises(InstagramError, match="6 hashtags; Instagram allows 5"):
+        instagram.check_caption(f"{five} #go")
 
 
 def test_jpeg_thumbnail(tmp_path):
